@@ -12,6 +12,6 @@
     "deploy:dry-run": "node scripts/build-cf-output.mjs --mode production --dry-run && cf deploy --prebuilt --mode production --dry-run && node scripts/build-cf-output.mjs --mode staging --skip-build --dry-run && cf deploy --prebuilt --mode staging --dry-run"
   },
   "devDependencies": {
-    "cf": "^1.0.0-rc.5"
+    "cf": "^1.0.0-rc.7"
   }
 }
