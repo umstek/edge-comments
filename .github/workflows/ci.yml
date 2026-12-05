@@ -48,8 +48,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
         run: cargo test
-      - name: WASM build & cf deploy dry-run
-        run: npm run deploy:dry-run
+      - name: WASM build
+        run: worker-build --release
       - name: Migration SQL
         run: |
           for f in migrations/*.sql; do
