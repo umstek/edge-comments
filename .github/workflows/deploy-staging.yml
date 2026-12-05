@@ -14,9 +14,6 @@ permissions:
   contents: read
   deployments: write
 
-env:
-  CF_SEND_TELEMETRY: "false"
-
 jobs:
   deploy-staging:
     runs-on: ubuntu-latest
@@ -48,20 +45,12 @@ jobs:
           if ! worker-build --version 2>/dev/null | grep -q '0\.9\.0'; then
             cargo install -q worker-build --version 0.9.0 --locked --force
           fi
-      - name: Build Worker (staging)
-        run: npm run build:cf:staging
+      - name: Build Rust Worker (WASM)
+        run: worker-build --release
+      - name: Deploy with Alchemy (staging)
+        run: npx alchemy deploy --stage staging --yes --adopt --no-input
         env:
-          CF_D1_ID: ${{ secrets.CF_D1_STAGING_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
           ALLOWED_SITES: ${{ vars.ALLOWED_SITES }}
-      - name: Apply D1 migrations (staging)
-        run: npx cf d1 migrations apply "$CF_D1_ID" --dir ./migrations
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_D1_ID: ${{ secrets.CF_D1_STAGING_ID }}
-      - name: Deploy to Cloudflare (staging)
-        run: npm run deploy:staging
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

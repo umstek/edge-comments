@@ -5,3 +5,5 @@ build/
 .cargo-ok
 .cloudflare/
 node_modules/
+
+.alchemy
