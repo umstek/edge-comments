@@ -2,78 +2,151 @@
 
 [![CI](https://github.com/umstek/edge-comments/actions/workflows/ci.yml/badge.svg)](https://github.com/umstek/edge-comments/actions/workflows/ci.yml)
 
-Convention-based comments engine for the edge, built on Cloudflare Workers
-**D1** and written in Rust via [`workers-rs`](https://github.com/cloudflare/workers-rs).
+Convention-based comments and reactions engine for the edge, built on Cloudflare
+Workers + **D1** in Rust ([`workers-rs`](https://github.com/cloudflare/workers-rs))
+and deployed with [Alchemy](https://alchemy.run).
 
-One Worker and one D1 database can serve comments for every blog/app you run.
-The URL path names the site and thread; the database stores the comments.
+One Worker and one D1 database serve comments for every blog or app you run —
+the URL path names the site and thread, with no user logins required.
 
-> **v0.3.0 is a breaking release.** The Workers KV key/value API was replaced by
-> a relational comments API on D1. There is no KV data migration: the old
-> deployment is treated as a test instance.
+- **Threaded replies** with Reddit-style `[deleted]` tombstones when a deleted/hidden parent has visible replies
+- **5-emoji reactions** at thread (post) and comment levels
+- **Built-in moderation portal** at `/_ec/admin` (tree view, approve/hide/edit/delete, reply with verified `Author` badge)
+- **Two moderation modes:** open (post-moderated) by default, or pre-moderated per site (`MODERATE_SITES`)
+- **Spam & abuse protection:** Cloudflare Turnstile, honeypot, per-client + salted IP-hash rate limiting, CORS allowlist
+- **Free email notifications** via Cloudflare Email Routing `send_email` binding (plus optional HMAC-signed webhook)
 
-## Conventions
+---
 
+## Fork & Self-Host
+
+### Prerequisites
+- A Cloudflare account (Workers Free plan + D1 + Turnstile + Email Routing)
+- Rust stable (`wasm32-unknown-unknown` target) + `worker-build` 0.9.0, Node.js 26+, and the [`cf` CLI](https://developers.cloudflare.com/)
+
+### 1. Fork and update `alchemy.run.ts`
+Edit the account ID and custom domains in [`alchemy.run.ts`](./alchemy.run.ts):
+- `ACCOUNT_ID` → your Cloudflare account ID
+- `domain` → your staging and production hostnames (e.g. `comments.staging.example.com`, `comments.example.com`)
+- Optionally rename the Worker (`name`) and D1 database (`CommentsDb.name`)
+
+### 2. Deploy (creates D1 + runs migrations automatically)
+**From your machine:**
+```bash
+npm install
+worker-build --release
+npm run deploy:staging   # staging stage
+npm run deploy           # production stage
 ```
+
+**Or via GitHub Actions** (already wired in `.github/workflows/deploy-staging.yml` and `deploy.yml`):
+- Add repository secrets `CLOUDFLARE_API_TOKEN` and `CF_ACCOUNT_ID`.
+- Push to `main` → deploys **staging**; publish a GitHub Release (or run `workflow_dispatch`) → deploys **production**.
+
+### 3. Set Worker secrets (once per environment; preserved across deploys)
+```bash
+# Required for /_ec/admin moderation and Author replies
+cf workers secrets update ADMIN_TOKEN --worker edge-comments --type secret_text --text "$(openssl rand -hex 32)"
+
+# Required for Turnstile spam protection (create a widget first if needed)
+cf turnstile widgets create --name edge-comments --widget-mode managed --domains blog.example.com
+cf workers secrets update TURNSTILE_SECRET --worker edge-comments --type secret_text --text "<turnstile-secret>"
+
+# Recommended: enables salted SHA-256 IP-hash rate limiting (10 comments / 10 min)
+cf workers secrets update IP_HASH_SALT --worker edge-comments --type secret_text --text "$(openssl rand -hex 32)"
+```
+*(Replace `--worker edge-comments` with `--worker edge-comments-staging` for staging.)*
+
+### 4. Set GitHub Actions repository variables
+In **Settings → Secrets and variables → Actions → Variables** (or `gh variable set`), configure at minimum `ALLOWED_ORIGINS`, plus any optional features below.
+
+### 5. Open the Admin Portal
+Visit `https://<your-comments-domain>/_ec/admin` and enter your `ADMIN_TOKEN` to review new comments (`pending`), approve/hide/edit/delete, and post verified Author replies.
+
+---
+
+## Configuration Reference
+
+| Variable | Where to set | Default | Purpose |
+| --- | --- | --- | --- |
+| `ALLOWED_ORIGINS` | GitHub var / Worker env | *(open — dev only)* | Comma-separated CORS origins, supporting `*` subdomains (e.g. `https://example.com,https://*.example.com`) |
+| `ALLOWED_SITES` | GitHub var / Worker env | *(any site)* | Optional comma-separated allowlist for the first path segment (e.g. `blog,docs`) |
+| `MODERATE_SITES` | GitHub var / Worker env | *(none)* | Comma-separated pre-moderated sites (only `approved` comments are publicly visible; all other sites show `pending` + `approved`) |
+| `ADMIN_DISPLAY_NAME` | GitHub var / Worker env | `Admin` | Default author name for admin replies when `author` is omitted |
+| `NOTIFY_EMAIL_FROM` | GitHub var / Worker env | *(disabled)* | Sender address on your Cloudflare Email Routing domain (e.g. `comments@example.com`) |
+| `NOTIFY_EMAIL_TO` | GitHub var / Worker env | *(disabled)* | **Verified** Cloudflare Email Routing destination address (also tells `alchemy.run.ts` to attach the `EMAIL` `send_email` binding) |
+| `NOTIFY_WEBHOOK_URL` | GitHub var / Worker env | *(disabled)* | Optional webhook URL receiving `{ event: "comment.created", site, thread, comment }` via `POST` |
+| `ADMIN_TOKEN` | Worker secret (`cf`) | *(disabled)* | Bearer token for `/_ec/admin`, `/_ec/api/comments`, moderation `PATCH`/`DELETE`, and Author replies |
+| `TURNSTILE_SECRET` | Worker secret (`cf`) | *(unprotected)* | Cloudflare Turnstile secret key verified on non-admin `POST` |
+| `IP_HASH_SALT` | Worker secret (`cf`) | *(IP limit off)* | Salt for SHA-256 `ip_hash` rate limiting (unsalted IPs are never stored) |
+| `NOTIFY_WEBHOOK_SECRET` | Worker secret (`cf`) | *(unsigned)* | Signs webhook payloads with `X-Edge-Comments-Signature: sha256=<hmac-sha256-hex>` |
+| `ALLOW_INSECURE_WRITES` | Local dev only | `false` | Set `true` in local dev to bypass Turnstile |
+
+> **Email notifications note:** Enable Cloudflare Email Routing on your domain and verify your recipient inbox under **Email → Email Routing → Destination addresses** first. Notifications run in `ctx.wait_until` so they never block or fail a comment `POST`, and deep-link directly to `/_ec/admin#site=<site>&thread=<thread>`.
+
+---
+
+## Frontend Integration
+
+Always pass `credentials: "include"` on cross-origin `fetch` calls so the `HttpOnly` `ec_client` cookie is sent and persisted (required for `isOwner`, edit/delete, and reaction viewer state):
+
+```js
+const API = "https://comments.example.com";
+const thread = "/posts/hello-world";
+
+// Load comments + post-level reactions
+const res = await fetch(`${API}/blog${thread}/comments`, { credentials: "include" });
+const { comments, reactions, nextCursor } = await res.json();
+
+// Post a comment (include turnstileToken when TURNSTILE_SECRET is set)
+await fetch(`${API}/blog${thread}/comments`, {
+  method: "POST",
+  credentials: "include",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ author: "Ada", body: "Great post!", parentId: null, turnstileToken }),
+});
+
+// Toggle a post-level reaction (thumbs_up | heart | laugh | rocket | eyes)
+await fetch(`${API}/blog${thread}/reactions`, {
+  method: "PUT",
+  credentials: "include",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ emoji: "heart", commentId: null }),
+});
+```
+
+Bodies are stored verbatim (after trimming) and returned as strings — render plain text or sanitized Markdown (e.g. `marked` + `DOMPurify` with raw HTML and images disabled) in your frontend.
+
+---
+
+## URL Conventions & API
+
+```text
 /<site>/<thread...>/comments            collection
 /<site>/<thread...>/comments/<id>       one comment
 /<site>/<thread...>/reactions           reactions (thread or comment level)
 /_ec/...                                reserved internal/admin routes
 ```
 
-- The **first segment is the site** (`blog`, `app`, ...). The rest is the
-  **thread path** (`/2026/my-post`).
-- Site names may not start with `_`; segment 0 `_ec` is reserved for
-  internal endpoints (admin API, admin UI), so it can never collide with a
-  site. Thread paths may still contain `_`-prefixed segments.
-- Thread paths may be nested; every segment must use letters, digits, `-`, `_`,
-  `.`, or `~`. No percent-encoding, `..`, `//`, or trailing slash (a trailing
-  slash is ignored).
-- Comment ids are UUIDv7; `createdAt`/`updatedAt` are server-set epoch
-  milliseconds.
-- Bodies are stored verbatim (after trimming) and returned as strings. Render
-  Markdown/plain text in your frontend.
-- Deletes are soft (`status = 'deleted'`); deleted comments disappear from the
-  API.
-
-## API
+- Segment 0 is the **site** (cannot start with `_`; `_ec` is reserved). Remaining segments form the **thread** (`/2026/my-post`; allowed chars: `A-Za-z0-9-_.~`, no `..`, `//`, or percent-encoding; trailing slash ignored).
+- Comment IDs are UUIDv7; `createdAt` and `updatedAt` are server-set epoch milliseconds.
+- Deletes are soft (`status = 'deleted'`). Deleted leaf comments disappear; if a deleted or hidden comment still has visible replies, the list response includes a redacted tombstone (`{ id, parentId, author: "[deleted]", body: "", deleted: true, isOwner: false, isAdmin: false }`) so reply nesting stays intact.
 
 | Method | Path | Description |
-| ------ | ---- | ----------- |
-| `GET` | `/` | Service metadata |
-| `GET` | `/<site>/<thread...>/comments` | List visible comments (oldest first) |
-| `POST` | `/<site>/<thread...>/comments` | Create a comment |
-| `GET` | `/<site>/<thread...>/comments/<id>` | Fetch one comment |
-| `PATCH` | `/<site>/<thread...>/comments/<id>` | Edit body (owner) or body/status (admin) |
-| `DELETE` | `/<site>/<thread...>/comments/<id>` | Soft-delete (owner cookie or admin token) |
-| `PUT` | `/<site>/<thread...>/reactions` | Toggle a reaction |
+| --- | --- | --- |
+| `GET` | `/` | Service metadata & version |
+| `GET` | `/<site>/<thread...>/comments` | List visible comments (`limit` 1–100 default 50, `order=asc\|desc`, `cursor`) + thread `reactions` |
+| `POST` | `/<site>/<thread...>/comments` | Create a comment (`author?`, `body`, `parentId?`, `turnstileToken?`, honeypot `website?`) |
+| `GET` | `/<site>/<thread...>/comments/<id>` | Fetch one visible comment |
+| `PATCH` | `/<site>/<thread...>/comments/<id>` | Edit `body` (owner; resets to `pending` on `MODERATE_SITES`) or `body`/`status` (admin) |
+| `DELETE` | `/<site>/<thread...>/comments/<id>` | Soft-delete (owner cookie or `ADMIN_TOKEN`) |
 | `GET` | `/<site>/<thread...>/reactions` | Thread-level reaction summary |
-| `GET` | `/_ec/admin` | Admin moderation UI (no-store, strict CSP) |
-| `GET` | `/_ec/api/comments` | Admin inbox (requires `Authorization: Bearer <ADMIN_TOKEN>`) |
+| `PUT` | `/<site>/<thread...>/reactions` | Toggle reaction (`{ emoji, commentId? }`) |
+| `GET` | `/_ec/admin` | Built-in moderation SPA (`no-store`, strict CSP) |
+| `GET` | `/_ec/api/comments` | Admin inbox (`Authorization: Bearer <ADMIN_TOKEN>`; params: `site`, `thread`, `status=pending\|approved\|hidden\|deleted\|active\|all`, `limit`, `order`, `cursor`) |
 | `OPTIONS` | any | CORS preflight |
 
-List query parameters: `limit` (1–100, default 50), `order=asc|desc`
-(default `asc`), and an opaque `cursor` from a previous response.
-
-Create body:
-
-```json
-{
-  "author": "Ada",
-  "body": "Nice write-up!",
-  "parentId": null,
-  "turnstileToken": "<token from the Turnstile widget>",
-  "website": ""
-}
-```
-
-`author` is optional (defaults to `Anonymous`); `parentId` must reference a
-visible comment in the same site + thread; `turnstileToken` is required when
-the Worker has a `TURNSTILE_SECRET`. `website` is an optional honeypot: any
-non-empty value is rejected as spam.
-
-Comment response:
-
+**Comment object shape:**
 ```json
 {
   "id": "018f4a2c-...",
@@ -88,192 +161,28 @@ Comment response:
 }
 ```
 
-`isOwner` is `true` when the request's `ec_client` cookie matches the comment's
-author cookie; `isAdmin` marks admin-posted comments; `reactions.counts` maps
-emoji keys to totals and `reactions.viewer` lists the current client's emoji.
+Errors return `{"error": {"code": "...", "message": "..."}}` with `400`/`403`/`404`/`405`/`413`/`429`/`500`.
 
-List response:
+---
 
-```json
-{
-  "schemaVersion": 1,
-  "site": "blog",
-  "thread": "/2026/my-post",
-  "comments": [],
-  "reactions": { "counts": { "rocket": 1 }, "viewer": [] },
-  "nextCursor": null
-}
-```
+## Write Protection & Limits
 
-`reactions` at the top level are thread-level (post-level) reactions.
+- **Anonymous identity:** First write or reaction sets an `ec_client` UUID cookie (`HttpOnly`, 1-year `Max-Age`, `SameSite=None; Secure` on HTTPS, `SameSite=Lax` on local HTTP) used for `isOwner`, editing/deleting own comments, reactions, and rate limiting.
+- **Rate limits:** 5 comments / 10 min per `ec_client`, 10 comments / 10 min per salted `ip_hash` (when `IP_HASH_SALT` is set), 60 reaction toggles / 10 min per `ec_client`. Admin token writes bypass Turnstile and rate limits.
+- **Size limits:** Request body ≤ 128 KiB (`413`), body ≤ 10,000 chars, author ≤ 80 chars, site ≤ 64 bytes, thread ≤ 400 bytes.
+- **Honeypot:** Non-empty `website` field on `POST` returns `400 spam_rejected`.
+- **Privacy:** Raw IP addresses and user agents are never stored — only a salted SHA-256 hash when `IP_HASH_SALT` is configured.
 
-PATCH body: `{ "body": "...", "status": "pending" | "approved" | "hidden" | "deleted" }`.
-Owners may update only `body` on their own visible comments; admins may update
-`body` and/or `status` on any comment.
+---
 
-Reactions (`PUT /<site>/<thread...>/reactions`) toggle an entry:
-
-```json
-{ "emoji": "heart", "commentId": null }
-```
-
-`emoji` must be one of `thumbs_up`, `heart`, `laugh`, `rocket`, `eyes`;
-`commentId` omitted/null means a thread-level reaction, otherwise a UUID of a
-visible comment. The response is `{ "reacted": true, "reactions": { ... } }`,
-and the first reaction mints the `ec_client` cookie.
-
-Admin inbox (`GET /_ec/api/comments`) query parameters: `site`, `thread` (must
-look like a thread path, e.g. `/2026/my-post`, to scope the listing to one
-thread), `status` (`pending` | `approved` | `hidden` | `deleted` | `active`
-| `all`, default `pending`), `limit` (1–100, default 50), `order` (default
-`desc`), `cursor`. Returns `{ schemaVersion, comments: [...], nextCursor }`
-with `id`, `site`, `thread`, `parentId`, `author`, `body`, `status`,
-`isAdmin`, `createdAt`, `updatedAt` per comment.
-
-### Admin UI
-
-`/_ec/admin` serves a self-contained, zero-dependency moderation portal
-(embedded in the Worker, `Cache-Control: no-store` with a strict CSP). It
-prompts for the `ADMIN_TOKEN` (kept in `sessionStorage`, never in the URL),
-lists comments by status tab (Needs Review / Active / Approved / Hidden /
-Deleted / All) with site and thread filters, and renders each site → thread
-group as a nested reply tree. Approve, hide, edit, reply-as-author, and
-delete (with inline confirmation) are available per comment; a pending reply
-whose parent is not in the current view offers a "Load full thread context"
-button that fetches the whole thread (`status=all`) in place. Notification
-emails deep-link to `/_ec/admin#site=<site>&thread=<thread>`, and the portal
-understands that hash itself. Admin-token-authenticated requests bypass the
-`ALLOWED_ORIGINS` write check, since the UI calls the API same-origin.
-
-Errors use `{"error": {"code": "...", "message": "..."}}` with 400/403/404/405/
-429/500 statuses.
-
-Quick example:
-
-```bash
-curl -X POST https://comments.example.com/blog/2026/my-post/comments \
-  -H 'Content-Type: application/json' \
-  -d '{"author":"Ada","body":"Nice write-up!"}'
-
-curl https://comments.example.com/blog/2026/my-post/comments
-```
-
-## Write protection (no logins)
-
-- **Turnstile.** When `TURNSTILE_SECRET` is set, every `POST` must include a
-  valid `turnstileToken`; the Worker verifies it with
-  `https://challenges.cloudflare.com/turnstile/v0/siteverify`. If the secret is
-  not set, writes are allowed and a warning is logged — configure it in
-  production.
-- **Anonymous identity.** The first successful write sets an `ec_client`
-  cookie: a random UUID, `HttpOnly`, valid for one year. On HTTPS it is
-  `SameSite=None; Secure` so cross-site blog→API fetches keep the identity;
-  plain-HTTP local dev falls back to `SameSite=Lax`. It identifies the same
-  commenter for rate limiting and lets them delete their own comments. It is
-  not an authentication credential; anyone with the cookie value can act as
-  that browser, so keep it `HttpOnly`.
-- **Admin moderation.** Set `ADMIN_TOKEN` as a Worker secret. Sending
-  `Authorization: Bearer <token>` allows deleting any non-deleted comment,
-  editing body/status via `PATCH` on any comment, and reading the admin inbox
-  `GET /_ec/api/comments`. Admin `POST`s bypass Turnstile and rate limits, are
-  stored with `is_admin = 1` / `status = 'approved'`, and default `author` to
-  `ADMIN_DISPLAY_NAME` (fallback `Admin`). A built-in moderation portal is
-  served at `/_ec/admin`. If unset, admin features are disabled.
-- **Moderation modes.** `MODERATE_SITES` (comma-separated site names) lists
-  pre-moderated sites: only `approved` comments are publicly visible there.
-  All other sites are post-moderated: non-admin comments are stored as
-  `pending` and are visible immediately (pending + approved).
-- **Honeypot.** `POST` accepts an optional `website` field; any non-empty
-  value is a bot and gets `400 spam_rejected`.
-- **Rate limit.** Five comments per client id and ten comments per salted IP
-  hash (`IP_HASH_SALT` + `CF-Connecting-IP`, SHA-256) per ten minutes; then
-  `429`. Reactions are limited to 60 toggles per client per ten minutes.
-- **Body limit.** Requests larger than 128 KiB are rejected with `413` before
-  JSON parsing; comment bodies are limited to 10,000 characters.
-- **CORS.** Set `ALLOWED_ORIGINS` to a comma-separated list of exact origins
-  and/or subdomain wildcards (for example
-  `https://umstek.com,https://*.umstek.com`). The Worker reflects a matching
-  `Origin` and enables credentials. If `ALLOWED_ORIGINS` is unset, reads are
-  open and writes reflect any origin (development only).
-- **Site allowlist.** Optionally set `ALLOWED_SITES` (comma-separated) to reject
-  unexpected first path segments in a shared database.
-
-## Configuration
-
-`scripts/build-cf-output.mjs` compiles the Rust Worker (`worker-build --release`)
-and writes Cloudflare Build Output Specification v1 (`.cloudflare/output/v1/`) for
-the `cf` CLI.
-
-Create the production and staging D1 databases once:
-
-```bash
-cf d1 create --name edge-comments          # → CF_D1_ID GitHub secret
-cf d1 create --name edge-comments-staging  # → CF_D1_STAGING_ID GitHub secret
-```
-
-Deploys and migrations run automatically in GitHub Actions:
-
-- **Staging** (`https://comments.staging.umstek.com`, Worker
-  `edge-comments-staging`, D1 `edge-comments-staging`): deployed on every push
-  to `main` by `.github/workflows/deploy-staging.yml`.
-- **Production** (`https://comments.umstek.com`, Worker `edge-comments`, D1
-  `edge-comments`): deployed on published GitHub Releases (or manual dispatch)
-  by `.github/workflows/deploy.yml`.
-
-Both workflows run `cf d1 migrations apply "$CF_D1_ID" --dir ./migrations`
-before deploying via `cf deploy --prebuilt --no-provision --force`.
-
-Worker secrets (set on Cloudflare once; preserved across deploys):
-
-```bash
-cf workers secrets update TURNSTILE_SECRET --worker edge-comments --type secret_text --text "<turnstile-secret>"
-cf workers secrets update ADMIN_TOKEN --worker edge-comments --type secret_text --text "$(openssl rand -hex 32)"
-```
-
-To create the Turnstile widget via `cf`:
-
-```bash
-cf turnstile widgets create --name edge-comments --widget-mode managed --domains blog.umstek.com
-```
-
-Origin and site allowlists (`ALLOWED_ORIGINS`, `ALLOWED_SITES`) can be set either
-as GitHub Actions repository variables (`vars.*`, injected as text bindings at
-build time) or as Cloudflare Worker secrets via `cf workers secrets update`.
-The same applies to the new optional variables: `MODERATE_SITES`,
-`ADMIN_DISPLAY_NAME`, `IP_HASH_SALT`, `NOTIFY_EMAIL_FROM`, `NOTIFY_EMAIL_TO`,
-and `NOTIFY_WEBHOOK_URL`.
-
-### Notifications
-
-When a non-admin comment is created, the Worker schedules (via
-`ctx.wait_until`) an email through the `send_email` binding `EMAIL` when
-`NOTIFY_EMAIL_FROM` and `NOTIFY_EMAIL_TO` are set, plus an optional webhook
-`POST` to `NOTIFY_WEBHOOK_URL` with JSON
-`{ "event": "comment.created", "site", "thread", "comment" }`. When
-`NOTIFY_WEBHOOK_SECRET` is set the webhook is signed with
-`X-Edge-Comments-Signature: sha256=<hmac-sha256-hex>`. The email's
-"Moderate at" link deep-links to `/_ec/admin#site=<site>&thread=<thread>`.
-`alchemy.run.ts` attaches the `EMAIL` binding automatically when
-`NOTIFY_EMAIL_TO` is set.
-
-## Local development
-
-Prerequisites: stable Rust with `wasm32-unknown-unknown` (pinned by
-`rust-toolchain.toml`), `worker-build` 0.9.0, and Node.js 26+.
+## Local Development
 
 ```bash
 npm install
 npm run dev
 ```
 
-`npm run dev` builds the WASM Worker if needed, applies pending `migrations/*.sql`
-to a local persisted D1 database under `.cloudflare/state/d1` (tracking applied
-files in a `d1_migrations` table so restarts skip them), and starts a local
-Miniflare server on `http://127.0.0.1:8787` with `ALLOW_INSECURE_WRITES=true`
-by default (override via environment variables when testing
-Turnstile/CORS/moderation/notifications).
-
-Then exercise the API:
+`npm run dev` builds the WASM Worker if needed, applies `migrations/*.sql` to a local persisted D1 database under `.cloudflare/state/v3` (tracking applied files in `d1_migrations`), and starts Miniflare at `http://127.0.0.1:8787` with `ALLOW_INSECURE_WRITES=true`.
 
 ```bash
 curl -X POST http://127.0.0.1:8787/blog/hello/comments \
@@ -282,37 +191,15 @@ curl -X POST http://127.0.0.1:8787/blog/hello/comments \
 curl http://127.0.0.1:8787/blog/hello/comments
 ```
 
-## Data and limits
-
-`migrations/0001_comments.sql` creates the `comments` table;
-`migrations/0002_moderation_reactions.sql` rebuilds it with the
-`pending`/`approved`/`hidden`/`deleted` status lifecycle (migrating legacy
-`visible` rows to `approved`), adds `is_admin` and `ip_hash` columns, and
-creates the `reactions` table. Indexes cover `(site, thread, status,
-created_at, id)`, `parent_id`, `(client_id, created_at)`, the admin feed
-`(status, created_at DESC, id DESC)`, `(site, status, created_at DESC,
-id DESC)`, `(ip_hash, created_at)`, and reactions `(site, thread, comment_id)`.
-
-- Body ≤ 10,000 characters; author ≤ 80; site ≤ 64 bytes; thread ≤ 400 bytes.
-- One D1 database serves all sites; rows are isolated by `site` + `thread`.
-- D1 executes queries on the primary database by default; read replication is
-  not configured. This is intentional — comments should be read-after-write.
-- No IP addresses or user agents are stored. Only a salted SHA-256 hash of the
-  connecting IP (`IP_HASH_SALT`, for rate limiting) and the random client id
-  are recorded.
-
-## Development
-
+Checks (run in CI on every PR):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-npm run deploy:dry-run
+worker-build --release
+npm run deploy:plan
 ```
-
-CI also applies the migration to SQLite twice to prove it is idempotent.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). By participating you agree to the
-[Code of Conduct](CODE_OF_CONDUCT.md).
+MIT. See [LICENSE](LICENSE). By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
