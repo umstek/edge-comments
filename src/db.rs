@@ -347,6 +347,54 @@ pub async fn update_comment(
     get_comment_any(db, site, thread, id).await
 }
 
+/// Owner-scoped edit: enforces ownership and public visibility atomically in
+/// the UPDATE. On pre-moderated sites, an owner edit resets `status` back to
+/// `'pending'` so modified text cannot bypass moderation.
+#[allow(clippy::too_many_arguments)]
+pub async fn update_comment_owner(
+    db: &D1Database,
+    site: &str,
+    thread: &str,
+    id: &str,
+    client_id: &str,
+    body: &str,
+    moderated: bool,
+    now: i64,
+) -> Result<Option<CommentRow>, ApiError> {
+    let status_set = if moderated {
+        ", status = 'pending'"
+    } else {
+        ""
+    };
+    let statement = db.prepare(format!(
+        "UPDATE comments
+         SET body = ?1, updated_at = ?2{status_set}
+         WHERE id = ?3 AND site = ?4 AND thread = ?5
+           AND client_id = ?6 AND {}",
+        visible_status_clause(moderated)
+    ));
+    let args = [
+        js_str(body),
+        js_i64(now),
+        js_str(id),
+        js_str(site),
+        js_str(thread),
+        js_str(client_id),
+    ];
+    let result = statement.bind(&args)?.run().await?;
+    if !result.success() {
+        return Err(ApiError::internal(
+            result
+                .error()
+                .unwrap_or_else(|| "Update failed".to_string()),
+        ));
+    }
+    if changes_of(&result).unwrap_or(0) == 0 {
+        return Ok(None);
+    }
+    get_comment_any(db, site, thread, id).await
+}
+
 pub async fn soft_delete(
     db: &D1Database,
     site: &str,

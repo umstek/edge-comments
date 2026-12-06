@@ -365,12 +365,14 @@ async fn handle_create(
     let client_id = existing_client.unwrap_or_else(Uuid::new_v4);
     let now = Date::now().as_millis() as i64;
 
-    // IP-hash rate limiting is skipped when there is no client IP (local
-    // development and tests); the client-id limit still applies.
-    let ip_hash = remote_ip
-        .as_deref()
-        .filter(|ip| !ip.is_empty())
-        .map(|ip| notify::ip_hash(&auth::ip_hash_salt(env), ip));
+    // IP-hash rate limiting requires both a client IP and a configured
+    // `IP_HASH_SALT` so unsalted IP digests are never persisted.
+    let ip_hash = auth::ip_hash_salt(env).and_then(|salt| {
+        remote_ip
+            .as_deref()
+            .filter(|ip| !ip.is_empty())
+            .map(|ip| notify::ip_hash(&salt, ip))
+    });
 
     let row = CommentRow {
         id: Uuid::now_v7().to_string(),
@@ -471,19 +473,18 @@ async fn handle_patch(
         let existing = db::get_comment(&db, site, thread, id, moderated)
             .await?
             .ok_or_else(|| ApiError::not_found("Comment not found"))?;
-        let is_owner = viewer
+        let client_id = viewer
             .as_deref()
-            .is_some_and(|client| client == existing.client_id);
-        if !is_owner {
-            return Err(ApiError::forbidden(
-                "not_owner",
-                "You can only edit your own comment",
-            ));
-        }
+            .filter(|client| *client == existing.client_id)
+            .ok_or_else(|| {
+                ApiError::forbidden("not_owner", "You can only edit your own comment")
+            })?;
         match body {
-            Some(body) => db::update_comment(&db, site, thread, id, Some(&body), None, now)
-                .await?
-                .ok_or_else(|| ApiError::not_found("Comment not found"))?,
+            Some(body) => {
+                db::update_comment_owner(&db, site, thread, id, client_id, &body, moderated, now)
+                    .await?
+                    .ok_or_else(|| ApiError::not_found("Comment not found"))?
+            }
             None => existing,
         }
     };

@@ -580,15 +580,24 @@ function listParams() {
   return params;
 }
 
+var viewGen = 0;
+
 function load(opts) {
   opts = opts || {};
   if (!state.token) return;
+  var gen = ++viewGen;
+  if (!opts.append) {
+    state.comments = [];
+    state.nextCursor = null;
+    state.fullThreads.clear();
+  }
   setLoading(true);
   hideBanner();
   updateHash();
   var params = listParams();
   if (opts.append && state.nextCursor) params.set('cursor', state.nextCursor);
   api('/_ec/api/comments?' + params.toString()).then(function (data) {
+    if (gen !== viewGen) return null;
     // Deep-link fallback: a `#site=&thread=` link defaults to the pending
     // queue; if that thread has nothing pending, widen to active, then all.
     if (opts.deepLinkFallback && state.thread && data.comments.length === 0 &&
@@ -597,6 +606,7 @@ function load(opts) {
       state.status = 'active';
       params.set('status', 'active');
       return api('/_ec/api/comments?' + params.toString()).then(function (activeData) {
+        if (gen !== viewGen) return null;
         if (activeData.comments.length === 0) {
           state.status = 'all';
           params.set('status', 'all');
@@ -607,13 +617,11 @@ function load(opts) {
     }
     return data;
   }).then(function (data) {
+    if (!data || gen !== viewGen) return;
     if (opts.append) {
       state.comments = state.comments.concat(data.comments);
     } else {
-      // Fresh (non-append) loads replace the loaded set, so any previously
-      // loaded full-thread context is gone; reset its markers too.
       state.comments = data.comments;
-      state.fullThreads.clear();
     }
     state.nextCursor = data.nextCursor || null;
     for (var i = 0; i < data.comments.length; i++) {
@@ -621,15 +629,17 @@ function load(opts) {
     }
     render();
   }, function (error) {
+    if (gen !== viewGen) return;
     if (state.token) showBanner(error.message);
     render();
   }).finally(function () {
-    setLoading(false);
+    if (gen === viewGen) setLoading(false);
   });
 }
 
 function loadFullThread(site, thread) {
   var key = threadKey(site, thread);
+  var gen = viewGen;
   setLoading(true);
   hideBanner();
   var params = new URLSearchParams();
@@ -639,27 +649,48 @@ function loadFullThread(site, thread) {
   params.set('order', 'asc');
   params.set('limit', '100');
   var all = [];
+  var truncated = false;
   function nextPage() {
     return api('/_ec/api/comments?' + params.toString()).then(function (data) {
+      if (gen !== viewGen) return;
       all = all.concat(data.comments);
-      if (!data.nextCursor || all.length >= 100 * MAX_THREAD_PAGES) return;
+      if (!data.nextCursor) return;
+      if (all.length >= 100 * MAX_THREAD_PAGES) {
+        truncated = true;
+        return;
+      }
       params.set('cursor', data.nextCursor);
       return nextPage();
     });
   }
   return nextPage().then(function () {
-    state.fullThreads.add(key);
+    if (gen !== viewGen) return;
+    if (!truncated) state.fullThreads.add(key);
     state.collapsedThreads.delete(key);
+    var byId = new Map();
+    for (var i = 0; i < all.length; i++) {
+      byId.set(all[i].id, all[i]);
+      state.knownSites.add(all[i].site);
+    }
+    // Preserve any existing rows in this thread that fell past the cap.
+    for (var j = 0; j < state.comments.length; j++) {
+      var existing = state.comments[j];
+      if (threadKey(existing.site, existing.thread) === key && !byId.has(existing.id)) {
+        byId.set(existing.id, existing);
+      }
+    }
     state.comments = state.comments.filter(function (c) {
       return threadKey(c.site, c.thread) !== key;
-    }).concat(all);
-    for (var i = 0; i < all.length; i++) state.knownSites.add(all[i].site);
-    toast('Loaded full thread (' + all.length + ' comments)');
+    }).concat(Array.from(byId.values()));
+    toast(truncated
+      ? 'Loaded first ' + all.length + ' comments (thread truncated)'
+      : 'Loaded full thread (' + all.length + ' comments)');
     render();
   }, function (error) {
+    if (gen !== viewGen) return;
     if (state.token) showBanner(error.message);
   }).finally(function () {
-    setLoading(false);
+    if (gen === viewGen) setLoading(false);
   });
 }
 

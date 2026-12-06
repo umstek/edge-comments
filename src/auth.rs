@@ -83,11 +83,12 @@ fn env_value(env: &Env, name: &str) -> Option<String> {
         .or_else(|| env.var(name).ok().map(|value| value.to_string()))
 }
 
-/// Salt for `ip_hash` digests (`IP_HASH_SALT`), empty when unset.
-pub fn ip_hash_salt(env: &Env) -> String {
+/// Salt for `ip_hash` digests (`IP_HASH_SALT`). Returns `None` when unset or
+/// blank so callers never persist unsalted IP digests.
+pub fn ip_hash_salt(env: &Env) -> Option<String> {
     env_value(env, "IP_HASH_SALT")
         .map(|salt| salt.trim().to_string())
-        .unwrap_or_default()
+        .filter(|salt| !salt.is_empty())
 }
 
 fn parse_origin_list(raw: &str) -> Vec<String> {
