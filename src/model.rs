@@ -26,6 +26,8 @@ pub const STATUSES: [&str; 4] = ["pending", "approved", "hidden", "deleted"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Root,
+    /// `GET /_ec/admin` — self-contained admin moderation UI.
+    AdminUi,
     /// `GET /_ec/api/comments` — admin-only moderation inbox.
     AdminComments,
     Collection {
@@ -352,6 +354,9 @@ pub fn parse_route(path: &str) -> Result<Route, ApiError> {
         if parts == ["_ec", "api", "comments"] {
             return Ok(Route::AdminComments);
         }
+        if parts == ["_ec", "admin"] {
+            return Ok(Route::AdminUi);
+        }
         return Err(ApiError::not_found("Unknown route"));
     }
 
@@ -432,6 +437,36 @@ fn valid_segment(segment: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~'))
 }
 
+/// Validates a `thread` query parameter on the admin list endpoint: the same
+/// shape as a thread path (`/<segment>[/<segment>...]`).
+pub fn validate_thread(thread: &str) -> Result<String, ApiError> {
+    let Some(segments) = thread.strip_prefix('/') else {
+        return Err(ApiError::bad_request(
+            "invalid_path",
+            "thread must start with '/'",
+        ));
+    };
+    if segments.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_path",
+            "thread must contain at least one path segment",
+        ));
+    }
+    if thread.len() > MAX_THREAD_LEN {
+        return Err(ApiError::bad_request(
+            "invalid_path",
+            "Thread path is too long",
+        ));
+    }
+    if !segments.split('/').all(valid_segment) {
+        return Err(ApiError::bad_request(
+            "invalid_path",
+            "Thread segments may only contain letters, digits, '-', '_', '.', and '~'",
+        ));
+    }
+    Ok(thread.to_string())
+}
+
 pub fn parse_list_query(url: &Url) -> Result<ListQuery, ApiError> {
     let mut query = ListQuery::default();
 
@@ -479,6 +514,8 @@ pub enum AdminStatusFilter {
     Deleted,
     /// `pending` + `approved`.
     Active,
+    /// Every status.
+    All,
 }
 
 impl AdminStatusFilter {
@@ -489,6 +526,7 @@ impl AdminStatusFilter {
             Self::Hidden => "('hidden')",
             Self::Deleted => "('deleted')",
             Self::Active => "('pending', 'approved')",
+            Self::All => "('pending', 'approved', 'hidden', 'deleted')",
         }
     }
 }
@@ -496,6 +534,8 @@ impl AdminStatusFilter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminListQuery {
     pub site: Option<String>,
+    /// Optional thread filter so the admin UI can load full thread context.
+    pub thread: Option<String>,
     pub status: AdminStatusFilter,
     pub limit: usize,
     pub cursor: Option<Cursor>,
@@ -506,6 +546,7 @@ impl Default for AdminListQuery {
     fn default() -> Self {
         Self {
             site: None,
+            thread: None,
             status: AdminStatusFilter::Pending,
             limit: DEFAULT_LIMIT,
             cursor: None,
@@ -529,6 +570,9 @@ pub fn parse_admin_query(url: &Url) -> Result<AdminListQuery, ApiError> {
                 }
                 query.site = Some(site);
             }
+            "thread" => {
+                query.thread = Some(validate_thread(&value)?);
+            }
             "status" => {
                 query.status = match value.as_ref() {
                     "pending" => AdminStatusFilter::Pending,
@@ -536,10 +580,11 @@ pub fn parse_admin_query(url: &Url) -> Result<AdminListQuery, ApiError> {
                     "hidden" => AdminStatusFilter::Hidden,
                     "deleted" => AdminStatusFilter::Deleted,
                     "active" => AdminStatusFilter::Active,
+                    "all" => AdminStatusFilter::All,
                     _ => {
                         return Err(ApiError::bad_request(
                             "invalid_status",
-                            "status must be 'pending', 'approved', 'hidden', 'deleted', or 'active'",
+                            "status must be 'pending', 'approved', 'hidden', 'deleted', 'active', or 'all'",
                         ));
                     }
                 };
@@ -743,9 +788,7 @@ mod tests {
             Route::AdminComments
         );
 
-        // Unknown /_ec/... paths (including the future admin UI) are 404s,
-        // never site routes.
-        assert_eq!(parse_route("/_ec/admin").unwrap_err().status, 404);
+        // Unknown /_ec/... paths are 404s, never site routes.
         assert_eq!(parse_route("/_ec/api").unwrap_err().status, 404);
         assert_eq!(
             parse_route("/_ec/blog/post/comments").unwrap_err().status,
@@ -760,6 +803,17 @@ mod tests {
                 thread: "/_ec/foo".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn parses_admin_ui_route() {
+        assert_eq!(parse_route("/_ec/admin").unwrap(), Route::AdminUi);
+        assert_eq!(parse_route("/_ec/admin/").unwrap(), Route::AdminUi);
+
+        // Only the exact admin path is the UI; anything else stays a 404.
+        assert_eq!(parse_route("/_ec/admin/api").unwrap_err().status, 404);
+        assert_eq!(parse_route("/_ec/adminx").unwrap_err().status, 404);
+        assert_eq!(parse_route("/_ec/admin/extra").unwrap_err().status, 404);
     }
 
     #[test]
@@ -893,6 +947,7 @@ mod tests {
         let url = Url::parse("https://example.com/_ec/api/comments").unwrap();
         let query = parse_admin_query(&url).unwrap();
         assert_eq!(query.site, None);
+        assert_eq!(query.thread, None);
         assert_eq!(query.status, AdminStatusFilter::Pending);
         assert_eq!(query.limit, DEFAULT_LIMIT);
         assert_eq!(query.order, Order::Desc);
@@ -905,6 +960,71 @@ mod tests {
         assert_eq!(bad_status(&bad), "invalid_site");
         let bad = Url::parse("https://example.com/_ec/api/comments?order=up").unwrap();
         assert_eq!(bad_status(&bad), "invalid_order");
+    }
+
+    #[test]
+    fn parses_admin_query_status_all() {
+        let url = Url::parse("https://example.com/_ec/api/comments?status=all").unwrap();
+        let query = parse_admin_query(&url).unwrap();
+        assert_eq!(query.status, AdminStatusFilter::All);
+        assert_eq!(
+            AdminStatusFilter::All.sql_values(),
+            "('pending', 'approved', 'hidden', 'deleted')"
+        );
+    }
+
+    #[test]
+    fn parses_admin_query_thread_filter() {
+        let url = Url::parse(
+            "https://example.com/_ec/api/comments?site=blog&thread=/2026/my-post&status=all",
+        )
+        .unwrap();
+        let query = parse_admin_query(&url).unwrap();
+        assert_eq!(query.thread.as_deref(), Some("/2026/my-post"));
+
+        // Nested and single-segment threads are fine.
+        for thread in ["/a", "/2026/12/my-post", "/a-b_c.d~e"] {
+            let url = Url::parse(&format!(
+                "https://example.com/_ec/api/comments?thread={thread}"
+            ))
+            .unwrap();
+            assert_eq!(
+                parse_admin_query(&url).unwrap().thread.as_deref(),
+                Some(thread)
+            );
+        }
+
+        // Must start with '/', have real segments, stay within the length
+        // limit, and use only valid segment characters.
+        let bad = [
+            "my-post",
+            "",
+            "/",
+            "/my post",
+            "/my%20post",
+            "/my-post/",
+            "/a//b",
+            "/../comments",
+            "/a/./b",
+        ];
+        for thread in bad {
+            let url = Url::parse(&format!(
+                "https://example.com/_ec/api/comments?thread={thread}"
+            ))
+            .unwrap_or_else(|_| panic!("url with {thread:?}"));
+            let error = parse_admin_query(&url).unwrap_err();
+            assert_eq!(error.status, 400, "thread {thread:?}");
+            assert_eq!(error.code, "invalid_path", "thread {thread:?}");
+        }
+
+        let long = format!("/{}", "a".repeat(MAX_THREAD_LEN));
+        let url = Url::parse(&format!(
+            "https://example.com/_ec/api/comments?thread={long}"
+        ))
+        .unwrap();
+        let error = parse_admin_query(&url).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert_eq!(error.code, "invalid_path");
     }
 
     fn bad_status(url: &Url) -> &'static str {

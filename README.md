@@ -48,6 +48,7 @@ The URL path names the site and thread; the database stores the comments.
 | `DELETE` | `/<site>/<thread...>/comments/<id>` | Soft-delete (owner cookie or admin token) |
 | `PUT` | `/<site>/<thread...>/reactions` | Toggle a reaction |
 | `GET` | `/<site>/<thread...>/reactions` | Thread-level reaction summary |
+| `GET` | `/_ec/admin` | Admin moderation UI (no-store, strict CSP) |
 | `GET` | `/_ec/api/comments` | Admin inbox (requires `Authorization: Bearer <ADMIN_TOKEN>`) |
 | `OPTIONS` | any | CORS preflight |
 
@@ -121,12 +122,28 @@ Reactions (`PUT /<site>/<thread...>/reactions`) toggle an entry:
 visible comment. The response is `{ "reacted": true, "reactions": { ... } }`,
 and the first reaction mints the `ec_client` cookie.
 
-Admin inbox (`GET /_ec/api/comments`) query parameters: `site`, `status`
-(`pending` | `approved` | `hidden` | `deleted` | `active`, default `pending`),
-`limit` (1–100, default 50), `order` (default `desc`), `cursor`. Returns
-`{ schemaVersion, comments: [...], nextCursor }` with `id`, `site`, `thread`,
-`parentId`, `author`, `body`, `status`, `isAdmin`, `createdAt`, `updatedAt`
-per comment.
+Admin inbox (`GET /_ec/api/comments`) query parameters: `site`, `thread` (must
+look like a thread path, e.g. `/2026/my-post`, to scope the listing to one
+thread), `status` (`pending` | `approved` | `hidden` | `deleted` | `active`
+| `all`, default `pending`), `limit` (1–100, default 50), `order` (default
+`desc`), `cursor`. Returns `{ schemaVersion, comments: [...], nextCursor }`
+with `id`, `site`, `thread`, `parentId`, `author`, `body`, `status`,
+`isAdmin`, `createdAt`, `updatedAt` per comment.
+
+### Admin UI
+
+`/_ec/admin` serves a self-contained, zero-dependency moderation portal
+(embedded in the Worker, `Cache-Control: no-store` with a strict CSP). It
+prompts for the `ADMIN_TOKEN` (kept in `sessionStorage`, never in the URL),
+lists comments by status tab (Needs Review / Active / Approved / Hidden /
+Deleted / All) with site and thread filters, and renders each site → thread
+group as a nested reply tree. Approve, hide, edit, reply-as-author, and
+delete (with inline confirmation) are available per comment; a pending reply
+whose parent is not in the current view offers a "Load full thread context"
+button that fetches the whole thread (`status=all`) in place. Notification
+emails deep-link to `/_ec/admin#site=<site>&thread=<thread>`, and the portal
+understands that hash itself. Admin-token-authenticated requests bypass the
+`ALLOWED_ORIGINS` write check, since the UI calls the API same-origin.
 
 Errors use `{"error": {"code": "...", "message": "..."}}` with 400/403/404/405/
 429/500 statuses.
@@ -160,8 +177,8 @@ curl https://comments.example.com/blog/2026/my-post/comments
   editing body/status via `PATCH` on any comment, and reading the admin inbox
   `GET /_ec/api/comments`. Admin `POST`s bypass Turnstile and rate limits, are
   stored with `is_admin = 1` / `status = 'approved'`, and default `author` to
-  `ADMIN_DISPLAY_NAME` (fallback `Admin`). If unset, admin features are
-  disabled.
+  `ADMIN_DISPLAY_NAME` (fallback `Admin`). A built-in moderation portal is
+  served at `/_ec/admin`. If unset, admin features are disabled.
 - **Moderation modes.** `MODERATE_SITES` (comma-separated site names) lists
   pre-moderated sites: only `approved` comments are publicly visible there.
   All other sites are post-moderated: non-admin comments are stored as
@@ -234,8 +251,10 @@ When a non-admin comment is created, the Worker schedules (via
 `POST` to `NOTIFY_WEBHOOK_URL` with JSON
 `{ "event": "comment.created", "site", "thread", "comment" }`. When
 `NOTIFY_WEBHOOK_SECRET` is set the webhook is signed with
-`X-Edge-Comments-Signature: sha256=<hmac-sha256-hex>`. `alchemy.run.ts`
-attaches the `EMAIL` binding automatically when `NOTIFY_EMAIL_TO` is set.
+`X-Edge-Comments-Signature: sha256=<hmac-sha256-hex>`. The email's
+"Moderate at" link deep-links to `/_ec/admin#site=<site>&thread=<thread>`.
+`alchemy.run.ts` attaches the `EMAIL` binding automatically when
+`NOTIFY_EMAIL_TO` is set.
 
 ## Local development
 

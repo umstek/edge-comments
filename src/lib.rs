@@ -45,9 +45,42 @@ fn service_info() -> ServiceInfo {
             "DELETE /<site>/<thread...>/comments/<id>",
             "GET /<site>/<thread...>/reactions",
             "PUT /<site>/<thread...>/reactions",
+            "GET /_ec/admin",
             "GET /_ec/api/comments",
         ],
     }
+}
+
+/// Self-contained moderation portal served at `/_ec/admin`.
+const ADMIN_HTML: &str = include_str!("admin.html");
+
+/// Strict CSP for the admin UI: same-origin API calls only, no framing,
+/// no external requests.
+const ADMIN_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; \
+                         style-src 'self' 'unsafe-inline'; connect-src 'self'; \
+                         base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+fn admin_ui_response() -> Result<Response, ApiError> {
+    let headers = Headers::new();
+    headers
+        .set("Content-Type", "text/html; charset=utf-8")
+        .map_err(ApiError::from)?;
+    headers
+        .set("Cache-Control", "no-store")
+        .map_err(ApiError::from)?;
+    headers
+        .set("X-Frame-Options", "DENY")
+        .map_err(ApiError::from)?;
+    headers
+        .set("Referrer-Policy", "no-referrer")
+        .map_err(ApiError::from)?;
+    headers
+        .set("Content-Security-Policy", ADMIN_CSP)
+        .map_err(ApiError::from)?;
+    let response = Response::from_bytes(ADMIN_HTML.as_bytes().to_vec())
+        .map_err(ApiError::from)?
+        .with_headers(headers);
+    Ok(response)
 }
 
 #[derive(Debug, Serialize)]
@@ -76,10 +109,15 @@ pub async fn main(mut req: Request, env: Env, ctx: Context) -> Result<Response> 
         });
     }
 
+    // Write methods require an allowed Origin — except for admin requests,
+    // which are authenticated by the bearer token, not by origin. The admin
+    // UI at `/_ec/admin` calls the moderation API same-origin, and its origin
+    // (the Worker itself) is not necessarily listed in ALLOWED_ORIGINS.
     if matches!(
         req.method(),
         Method::Post | Method::Put | Method::Patch | Method::Delete
     ) && !cors.write_allowed
+        && !auth::is_admin(&req, &env)
     {
         return Ok(error_response(
             ApiError::forbidden("origin_not_allowed", "Origin is not allowed"),
@@ -101,6 +139,10 @@ async fn dispatch(req: &mut Request, env: &Env, ctx: &Context) -> Result<Respons
             }
             json_response(200, &service_info())
         }
+        Route::AdminUi => match req.method() {
+            Method::Get => admin_ui_response(),
+            _ => Err(ApiError::method_not_allowed("GET, OPTIONS")),
+        },
         Route::AdminComments => match req.method() {
             Method::Get => handle_admin_comments(req, env).await,
             _ => Err(ApiError::method_not_allowed("GET, OPTIONS")),

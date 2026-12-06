@@ -275,6 +275,7 @@ pub async fn list_admin_comments(
         "SELECT {COMMENT_COLUMNS} FROM comments
          WHERE status IN {}
            AND (?1 IS NULL OR site = ?1)
+           AND (?5 IS NULL OR thread = ?5)
            AND (
              ?2 IS NULL
              OR created_at {comparator} ?2
@@ -286,8 +287,9 @@ pub async fn list_admin_comments(
     ));
 
     let site_arg = query.site.as_deref().map(js_str).unwrap_or(JsValue::NULL);
+    let thread_arg = query.thread.as_deref().map(js_str).unwrap_or(JsValue::NULL);
     let (cursor_created, cursor_id, limit_arg) = page_args_tail(query.cursor.as_ref(), query.limit);
-    let args = [site_arg, cursor_created, cursor_id, limit_arg];
+    let args = [site_arg, cursor_created, cursor_id, limit_arg, thread_arg];
 
     let mut comments = statement
         .bind(&args)?

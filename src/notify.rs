@@ -115,6 +115,14 @@ pub fn render_email(params: &EmailParams<'_>) -> String {
     )
 }
 
+/// Deep link into the admin UI for the thread a new comment belongs to:
+/// `{origin}/_ec/admin#site={site}&thread={thread}`. Site names and thread
+/// paths are restricted to URL-safe characters by the routing rules, so they
+/// need no further encoding to sit safely in the fragment.
+pub fn admin_deep_link(origin: &str, site: &str, thread: &str) -> String {
+    format!("{origin}/_ec/admin#site={site}&thread={thread}")
+}
+
 fn preview(body: &str) -> String {
     let truncated: String = body.chars().take(PREVIEW_CHARS).collect();
     // Preserve paragraph breaks in the email body while stripping other
@@ -203,7 +211,7 @@ async fn send_email_notification(
         author: &row.author,
         body: &row.body,
         status: &row.status,
-        admin_url: &format!("{origin}/_ec/admin"),
+        admin_url: &admin_deep_link(origin, &row.site, &row.thread),
         message_id: &row.id,
         now_ms: row.created_at,
     };
@@ -325,7 +333,7 @@ mod tests {
             author: "Ada\r\nBcc: evil@example.com",
             body: "Nice write-up!",
             status: "pending",
-            admin_url: "https://comments.example.com/_ec/admin",
+            admin_url: "https://comments.example.com/_ec/admin#site=blog&thread=/2026/hello-world",
             message_id: "018f4a2c-0000-7000-8000-000000000000",
             now_ms: 1_796_560_496_000,
         };
@@ -340,10 +348,26 @@ mod tests {
         assert!(raw.contains("Content-Type: text/plain; charset=utf-8\r\n"));
         assert!(raw.contains("\r\n\r\nAuthor: AdaBcc: evil@example.com\r\n"));
         assert!(raw.contains("Nice write-up!"));
-        assert!(raw.contains("https://comments.example.com/_ec/admin"));
+        assert!(
+            raw.contains(
+                "https://comments.example.com/_ec/admin#site=blog&thread=/2026/hello-world"
+            )
+        );
 
         // No raw CRLF can start a new header from user-controlled values.
         assert!(!raw.contains("\r\nBcc:"));
+    }
+
+    #[test]
+    fn builds_deep_link_admin_urls() {
+        assert_eq!(
+            admin_deep_link("https://comments.example.com", "blog", "/2026/hello-world"),
+            "https://comments.example.com/_ec/admin#site=blog&thread=/2026/hello-world"
+        );
+        assert_eq!(
+            admin_deep_link("http://127.0.0.1:8787", "docs", "/guide"),
+            "http://127.0.0.1:8787/_ec/admin#site=docs&thread=/guide"
+        );
     }
 
     #[test]
