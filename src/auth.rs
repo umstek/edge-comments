@@ -60,11 +60,34 @@ pub fn site_allowed(env: &Env, site: &str) -> bool {
     sites.is_empty() || sites.iter().any(|entry| entry == site)
 }
 
+/// Sites listed in `MODERATE_SITES` are pre-moderated: only `approved`
+/// comments are publicly visible. All other sites are post-moderated
+/// (`pending` + `approved` are visible).
+pub fn site_moderated(env: &Env, site: &str) -> bool {
+    let raw = env_value(env, "MODERATE_SITES").unwrap_or_default();
+    parse_origin_list(&raw).iter().any(|entry| entry == site)
+}
+
+/// Display name used for admin comments when the request omits `author`.
+pub fn admin_display_name(env: &Env) -> String {
+    env_value(env, "ADMIN_DISPLAY_NAME")
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Admin".to_string())
+}
+
 fn env_value(env: &Env, name: &str) -> Option<String> {
     env.secret(name)
         .ok()
         .map(|value| value.to_string())
         .or_else(|| env.var(name).ok().map(|value| value.to_string()))
+}
+
+/// Salt for `ip_hash` digests (`IP_HASH_SALT`), empty when unset.
+pub fn ip_hash_salt(env: &Env) -> String {
+    env_value(env, "IP_HASH_SALT")
+        .map(|salt| salt.trim().to_string())
+        .unwrap_or_default()
 }
 
 fn parse_origin_list(raw: &str) -> Vec<String> {
@@ -139,7 +162,10 @@ pub fn apply_cors(headers: &Headers, cors: &CorsPolicy, preflight: bool) -> Resu
     }
     if preflight {
         headers
-            .set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            .set(
+                "Access-Control-Allow-Methods",
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            )
             .map_err(ApiError::from)?;
         headers
             .set(
