@@ -162,6 +162,10 @@ pub struct CommentResponse {
     pub status: Option<String>,
     pub is_owner: bool,
     pub is_admin: bool,
+    /// `true` for redacted placeholders kept only to preserve reply nesting
+    /// when a deleted or hidden comment still has visible descendants.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
     pub reactions: ReactionSummary,
 }
 
@@ -179,6 +183,25 @@ impl CommentResponse {
             status: None,
             is_owner: viewer_client == Some(row.client_id.as_str()),
             is_admin: row.is_admin != 0,
+            deleted: false,
+            reactions: ReactionSummary::default(),
+        }
+    }
+
+    /// Redacted tombstone preserving only the tree position (`id`, `parentId`,
+    /// timestamps) without exposing deleted or hidden author/body content.
+    pub fn tombstone(row: &CommentRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            parent_id: row.parent_id.clone(),
+            author: "[deleted]".to_string(),
+            body: String::new(),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            status: None,
+            is_owner: false,
+            is_admin: false,
+            deleted: true,
             reactions: ReactionSummary::default(),
         }
     }

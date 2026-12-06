@@ -187,6 +187,38 @@ pub async fn get_comment_any(
         .map_err(ApiError::from)
 }
 
+/// Fetch multiple comments by id (any status) within a single `(site, thread)`.
+/// Used to reconstruct redacted tombstones for deleted/hidden ancestors that
+/// still have visible descendants.
+pub async fn get_comments_by_ids(
+    db: &D1Database,
+    site: &str,
+    thread: &str,
+    ids: &[String],
+) -> Result<Vec<CommentRow>, ApiError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders: Vec<String> = (0..ids.len()).map(|i| format!("?{}", i + 3)).collect();
+    let statement = db.prepare(format!(
+        "SELECT {COMMENT_COLUMNS} FROM comments
+         WHERE site = ?1 AND thread = ?2 AND id IN ({})",
+        placeholders.join(", ")
+    ));
+    let mut args = Vec::with_capacity(ids.len() + 2);
+    args.push(js_str(site));
+    args.push(js_str(thread));
+    for id in ids {
+        args.push(js_str(id));
+    }
+    statement
+        .bind(&args)?
+        .all()
+        .await?
+        .results::<CommentRow>()
+        .map_err(ApiError::from)
+}
+
 pub struct CommentPage {
     pub comments: Vec<CommentRow>,
     pub next_cursor: Option<String>,

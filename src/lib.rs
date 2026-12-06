@@ -3,7 +3,7 @@ mod db;
 mod model;
 mod notify;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use uuid::Uuid;
@@ -232,7 +232,7 @@ async fn handle_list(
         None => HashMap::new(),
     };
 
-    let comments: Vec<CommentResponse> = page
+    let mut comments: Vec<CommentResponse> = page
         .comments
         .iter()
         .map(|row| {
@@ -244,6 +244,47 @@ async fn handle_list(
             response
         })
         .collect();
+
+    // Preserve reply nesting when a deleted/hidden parent still has visible
+    // descendants: walk missing `parent_id`s up to 16 hops and include
+    // redacted tombstones for any non-visible ancestors.
+    let mut seen: HashSet<String> = comments.iter().map(|c| c.id.clone()).collect();
+    let mut missing: Vec<String> = comments
+        .iter()
+        .filter_map(|c| c.parent_id.as_ref())
+        .filter(|pid| !seen.contains(*pid))
+        .cloned()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    for _ in 0..16 {
+        if missing.is_empty() {
+            break;
+        }
+        let ancestors = db::get_comments_by_ids(&db, site, thread, &missing).await?;
+        if ancestors.is_empty() {
+            break;
+        }
+        let mut next_missing = HashSet::new();
+        for row in ancestors {
+            if seen.insert(row.id.clone()) {
+                let is_visible = if moderated {
+                    row.status == "approved"
+                } else {
+                    row.status == "pending" || row.status == "approved"
+                };
+                if !is_visible {
+                    if let Some(pid) = &row.parent_id
+                        && !seen.contains(pid)
+                    {
+                        next_missing.insert(pid.clone());
+                    }
+                    comments.push(CommentResponse::tombstone(&row));
+                }
+            }
+        }
+        missing = next_missing.into_iter().collect();
+    }
 
     json_response(
         200,
