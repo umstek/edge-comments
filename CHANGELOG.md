@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 — 2026-12-06
+
+### Added
+
+- Moderation lifecycle (`pending`, `approved`, `hidden`, `deleted`) with
+  `MODERATE_SITES` pre-moderation support and D1 migration
+  `migrations/0002_moderation_reactions.sql` (migrating legacy `visible` rows
+  to `approved`).
+- `isOwner` and `isAdmin` flags on `CommentResponse`, `PATCH` endpoint for
+  owner edits and admin moderation, and verified Author replies via
+  `ADMIN_TOKEN` + `ADMIN_DISPLAY_NAME`.
+- Self-contained tree-view moderation portal at `GET /_ec/admin` and admin
+  cross-site inbox API at `GET /_ec/api/comments` (with `status=all` and
+  `thread` context filtering).
+- Thread- and comment-level reactions (`GET`/`PUT /<site>/<thread...>/reactions`)
+  with fixed 5-emoji allowlist (`thumbs_up`, `heart`, `laugh`, `rocket`, `eyes`).
+- Honeypot (`website`) and salted SHA-256 IP-hash rate limiting (`IP_HASH_SALT`).
+- Non-blocking new-comment notifications via Cloudflare `send_email` binding
+  (`EMAIL`, `NOTIFY_EMAIL_FROM`, `NOTIFY_EMAIL_TO`) and optional HMAC-signed
+  webhook (`NOTIFY_WEBHOOK_URL`, `NOTIFY_WEBHOOK_SECRET`).
+
 ## 0.3.0 — 2026-11-26
 
 ### Breaking

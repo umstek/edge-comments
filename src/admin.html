@@ -1,0 +1,1163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>edge-comments · moderation</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f6f8;
+    --panel: #ffffff;
+    --border: #d8dee6;
+    --text: #1b2430;
+    --muted: #5b6675;
+    --accent: #2563eb;
+    --accent-contrast: #ffffff;
+    --danger: #b42318;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+    --pending-bg: #fef3c7;
+    --pending-fg: #92400e;
+    --approved-bg: #dcfce7;
+    --approved-fg: #166534;
+    --hidden-bg: #e2e8f0;
+    --hidden-fg: #475569;
+    --deleted-bg: #fee2e2;
+    --deleted-fg: #991b1b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f141b;
+      --panel: #1a212b;
+      --border: #2c3644;
+      --text: #e6ebf2;
+      --muted: #93a1b3;
+      --accent: #6aa1ff;
+      --accent-contrast: #0c1220;
+      --danger: #ff8a80;
+      --shadow: none;
+      --pending-bg: #4a3a10;
+      --pending-fg: #fcd34d;
+      --approved-bg: #14361f;
+      --approved-fg: #86efac;
+      --hidden-bg: #2a3442;
+      --hidden-fg: #a9b7c9;
+      --deleted-bg: #3d1a1a;
+      --deleted-fg: #fca5a5;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scrollbar-gutter: stable; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  }
+  .mono, code {
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 0.92em;
+  }
+  a { color: var(--accent); }
+
+  header.topbar {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 14px 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  header.topbar h1 { font-size: 17px; margin: 0; letter-spacing: -0.01em; }
+  header.topbar .tagline { color: var(--muted); font-size: 13px; }
+  header.topbar .spacer { flex: 1; }
+
+  main, .auth {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 16px 20px 80px;
+  }
+
+  /* Buttons and inputs */
+  button {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 12px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: 0.55; cursor: default; }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-contrast);
+  }
+  button.danger { color: var(--danger); border-color: var(--danger); }
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  input, select, textarea {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 9px;
+  }
+  textarea { width: 100%; resize: vertical; }
+
+  /* Tabs */
+  nav.tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  nav.tabs button {
+    border-radius: 999px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+    padding: 4px 13px;
+  }
+  nav.tabs button:hover { color: var(--text); border-color: var(--border); }
+  nav.tabs button.active {
+    background: var(--panel);
+    color: var(--text);
+    border-color: var(--border);
+    box-shadow: var(--shadow);
+    font-weight: 600;
+  }
+
+  /* Controls row */
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  .controls select { min-width: 130px; }
+  #loading { color: var(--muted); font-size: 13px; }
+
+  .thread-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 6px 3px 12px;
+    font-size: 13px;
+    box-shadow: var(--shadow);
+  }
+
+  /* Banner + toast */
+  #banner {
+    background: var(--deleted-bg);
+    color: var(--deleted-fg);
+    border: 1px solid var(--deleted-fg);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  #toast {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%) translateY(10px);
+    background: var(--text);
+    color: var(--bg);
+    border-radius: 8px;
+    padding: 9px 18px;
+    font-size: 14px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    max-width: min(90vw, 560px);
+    overflow-wrap: anywhere;
+    z-index: 10;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Groups */
+  .group { margin-bottom: 14px; }
+  .group-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 7px 12px;
+    box-shadow: var(--shadow);
+  }
+  .group-header .caret {
+    border: none;
+    background: none;
+    padding: 2px 6px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .group-title { font-weight: 600; overflow-wrap: anywhere; }
+  .group-meta { color: var(--muted); font-size: 12.5px; margin-left: auto; }
+  .group-body { padding: 10px 0 0 12px; }
+
+  .context-note {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    color: var(--muted);
+    font-size: 13px;
+    background: var(--panel);
+    border: 1px dashed var(--border);
+    border-radius: 9px;
+    padding: 7px 12px;
+    margin-bottom: 10px;
+  }
+
+  /* Comments */
+  .comment {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 14px;
+    margin-bottom: 10px;
+    box-shadow: var(--shadow);
+  }
+  .comment > .comment,
+  .comment > .c-form {
+    margin-left: 14px;
+    padding-left: 12px;
+    border-left: 2px solid var(--border);
+    margin-top: 8px;
+  }
+  .c-header {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .c-author { font-weight: 650; overflow-wrap: anywhere; }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    padding: 0 5px;
+  }
+  .pill {
+    font-size: 11.5px;
+    font-weight: 600;
+    border-radius: 999px;
+    padding: 1px 9px;
+  }
+  .pill-pending { background: var(--pending-bg); color: var(--pending-fg); }
+  .pill-approved { background: var(--approved-bg); color: var(--approved-fg); }
+  .pill-hidden { background: var(--hidden-bg); color: var(--hidden-fg); }
+  .pill-deleted { background: var(--deleted-bg); color: var(--deleted-fg); }
+  .c-time { color: var(--muted); font-size: 12.5px; margin-left: auto; white-space: nowrap; }
+  .c-edited { color: var(--muted); font-size: 12.5px; font-style: italic; }
+  .c-orphan { color: var(--muted); font-size: 12.5px; margin-bottom: 4px; }
+  .c-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .c-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+  .c-actions button { font-size: 13px; padding: 3px 10px; }
+  .confirm-note { color: var(--danger); font-size: 13px; font-weight: 600; }
+
+  .c-form { display: flex; flex-direction: column; gap: 8px; }
+  .c-form .form-author { max-width: 320px; }
+  .form-row { display: flex; gap: 8px; }
+
+  .empty {
+    color: var(--muted);
+    text-align: center;
+    padding: 48px 12px;
+    background: var(--panel);
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+  }
+  #load-more-wrap { text-align: center; margin: 16px 0; }
+
+  /* Auth */
+  .auth-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    padding: 28px;
+    max-width: 420px;
+    margin: 48px auto 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .auth-panel h2 { margin: 0; font-size: 16px; }
+  .auth-panel p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .auth-panel .error { color: var(--danger); }
+  .auth-panel input { width: 100%; }
+  .auth-row { display: flex; gap: 8px; }
+
+  @media (max-width: 560px) {
+    main, .auth { padding: 12px 12px 80px; }
+    .group-body { padding-left: 4px; }
+    .c-time { margin-left: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>edge-comments</h1>
+  <span class="tagline">moderation portal</span>
+  <span class="spacer"></span>
+  <button id="signout" type="button">Sign out</button>
+</header>
+
+<div class="auth" id="auth" hidden>
+  <div class="auth-panel">
+    <h2>Admin sign-in</h2>
+    <p id="auth-message">Enter the ADMIN_TOKEN to moderate comments.</p>
+    <input id="token-input" type="password" autocomplete="off" spellcheck="false"
+           aria-label="Admin token">
+    <div class="auth-row">
+      <button id="auth-submit" class="primary" type="button">Sign in</button>
+    </div>
+    <p id="auth-error" class="error" role="alert"></p>
+  </div>
+</div>
+
+<main id="app" hidden>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Status filter"></nav>
+  <div class="controls">
+    <label for="site-select">Site</label>
+    <select id="site-select"></select>
+    <button id="refresh" type="button" title="Reload the current view">Refresh</button>
+    <span id="thread-pill" class="thread-pill" hidden></span>
+    <span id="loading" hidden>Loading…</span>
+  </div>
+  <div id="banner" role="alert" hidden></div>
+  <div id="list"></div>
+  <div id="load-more-wrap"><button id="load-more" type="button" hidden>Load more</button></div>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<noscript><p style="padding:20px">The moderation portal requires JavaScript.</p></noscript>
+
+<script>
+'use strict';
+
+// Security notes: every dynamic DOM node below is built with
+// createElement + textContent. Comment fields (author, body, site, thread,
+// id) are never assigned to innerHTML or inserted via string templates.
+
+var TOKEN_KEY = 'ec_admin_token';
+var MAX_THREAD_PAGES = 10;
+
+var STATUS_TABS = [
+  { value: 'pending',   label: 'Needs Review' },
+  { value: 'active',    label: 'Active' },
+  { value: 'approved',  label: 'Approved' },
+  { value: 'hidden',    label: 'Hidden' },
+  { value: 'deleted',   label: 'Deleted' },
+  { value: 'all',       label: 'All' }
+];
+
+var state = {
+  token: null,
+  status: 'pending',
+  // True when the status tab was auto-switched by a deep link (empty
+  // pending queue); clearing the thread filter then restores `pending`.
+  autoStatus: false,
+  site: '',            // '' = all sites
+  thread: '',          // '' = no thread filter
+  comments: [],
+  nextCursor: null,
+  knownSites: new Set(),
+  fullThreads: new Set(),   // 'site|thread' keys loaded with full context
+  collapsedSites: new Set(),
+  collapsedThreads: new Set(),
+  editing: new Set(),
+  replying: new Set(),
+  confirming: new Set()
+};
+
+// ---------------------------------------------------------------------------
+// Tiny DOM helpers (safe: no innerHTML anywhere)
+// ---------------------------------------------------------------------------
+
+function el(tag, className, text) {
+  var node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function button(label, className, onClick, title) {
+  var node = el('button', className || null, label);
+  node.type = 'button';
+  if (title) node.title = title;
+  node.addEventListener('click', function () {
+    if (node.disabled) return;
+    node.disabled = true;
+    Promise.resolve(onClick()).catch(function (error) {
+      toast(error && error.message ? error.message : 'Action failed');
+    }).finally(function () { node.disabled = false; });
+  });
+  return node;
+}
+
+function storageGet(key) {
+  try { return window.sessionStorage.getItem(key); } catch (_) { return null; }
+}
+function storageSet(key, value) {
+  try { window.sessionStorage.setItem(key, value); } catch (_) { /* ignore */ }
+}
+function storageRemove(key) {
+  try { window.sessionStorage.removeItem(key); } catch (_) { /* ignore */ }
+}
+
+// ---------------------------------------------------------------------------
+// Feedback
+// ---------------------------------------------------------------------------
+
+var toastTimer = null;
+function toast(message) {
+  var node = document.getElementById('toast');
+  node.textContent = message;
+  node.classList.add('show');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(function () { node.classList.remove('show'); }, 3200);
+}
+
+function showBanner(message) {
+  var node = document.getElementById('banner');
+  node.textContent = message;
+  node.hidden = false;
+}
+function hideBanner() {
+  var node = document.getElementById('banner');
+  node.textContent = '';
+  node.hidden = true;
+}
+function setLoading(flag) {
+  document.getElementById('loading').hidden = !flag;
+}
+
+// ---------------------------------------------------------------------------
+// API
+// ---------------------------------------------------------------------------
+
+function collectionPath(comment) {
+  return '/' + encodeURIComponent(comment.site) + comment.thread + '/comments';
+}
+function itemPath(comment) {
+  return collectionPath(comment) + '/' + encodeURIComponent(comment.id);
+}
+function threadKey(site, thread) { return site + '|' + thread; }
+
+function api(path, options) {
+  options = options || {};
+  var headers = { 'Authorization': 'Bearer ' + state.token };
+  if (options.body) headers['Content-Type'] = 'application/json';
+  return window.fetch(path, {
+    method: options.method || 'GET',
+    headers: headers,
+    body: options.body
+  }).then(function (response) {
+    if (response.status === 403) {
+      showAuth('Sign-in rejected: check the admin token and try again.');
+      throw new Error('Admin token required');
+    }
+    if (response.status === 204) return null;
+    return response.json().catch(function () { return null; }).then(function (data) {
+      if (!response.ok) {
+        var message = data && data.error && data.error.message;
+        throw new Error(message || 'Request failed (HTTP ' + response.status + ')');
+      }
+      return data;
+    });
+  }, function () {
+    throw new Error('Network request failed');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+function showAuth(message) {
+  storageRemove(TOKEN_KEY);
+  state.token = null;
+  state.comments = [];
+  document.getElementById('app').hidden = true;
+  document.getElementById('auth').hidden = false;
+  document.getElementById('auth-error').textContent = message || '';
+  var input = document.getElementById('token-input');
+  input.value = '';
+  input.focus();
+}
+
+function submitToken() {
+  var input = document.getElementById('token-input');
+  var token = input.value.trim();
+  if (!token) return;
+  state.token = token;
+  storageSet(TOKEN_KEY, token);
+  input.value = '';
+  document.getElementById('auth').hidden = true;
+  document.getElementById('app').hidden = false;
+  load({ deepLinkFallback: true });
+}
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+
+function readHash() {
+  state.site = '';
+  state.thread = '';
+  var raw = window.location.hash;
+  if (raw.indexOf('#') === 0) raw = raw.slice(1);
+  if (!raw) return;
+  var params = new URLSearchParams(raw);
+  var site = params.get('site') || '';
+  var thread = params.get('thread') || '';
+  if (site && site[0] !== '_' && site.indexOf('/') === -1 && site.length <= 64) {
+    state.site = site;
+  }
+  if (thread && thread[0] === '/' && thread.length <= 400) {
+    state.thread = thread;
+  }
+}
+
+function updateHash() {
+  var hash = '';
+  if (state.site || state.thread) {
+    var params = new URLSearchParams();
+    if (state.site) params.set('site', state.site);
+    if (state.thread) params.set('thread', state.thread);
+    hash = '#' + params.toString();
+  }
+  if (window.location.hash !== hash) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search + hash);
+  }
+}
+
+function listParams() {
+  var params = new URLSearchParams();
+  params.set('status', state.status);
+  if (state.site) params.set('site', state.site);
+  if (state.thread) params.set('thread', state.thread);
+  return params;
+}
+
+var viewGen = 0;
+
+function load(opts) {
+  opts = opts || {};
+  if (!state.token) return;
+  var gen = ++viewGen;
+  if (!opts.append) {
+    state.comments = [];
+    state.nextCursor = null;
+    state.fullThreads.clear();
+  }
+  setLoading(true);
+  hideBanner();
+  updateHash();
+  var params = listParams();
+  if (opts.append && state.nextCursor) params.set('cursor', state.nextCursor);
+  api('/_ec/api/comments?' + params.toString()).then(function (data) {
+    if (gen !== viewGen) return null;
+    // Deep-link fallback: a `#site=&thread=` link defaults to the pending
+    // queue; if that thread has nothing pending, widen to active, then all.
+    if (opts.deepLinkFallback && state.thread && data.comments.length === 0 &&
+        state.status === 'pending') {
+      state.autoStatus = true;
+      state.status = 'active';
+      params.set('status', 'active');
+      return api('/_ec/api/comments?' + params.toString()).then(function (activeData) {
+        if (gen !== viewGen) return null;
+        if (activeData.comments.length === 0) {
+          state.status = 'all';
+          params.set('status', 'all');
+          return api('/_ec/api/comments?' + params.toString());
+        }
+        return activeData;
+      });
+    }
+    return data;
+  }).then(function (data) {
+    if (!data || gen !== viewGen) return;
+    if (opts.append) {
+      state.comments = state.comments.concat(data.comments);
+    } else {
+      state.comments = data.comments;
+    }
+    state.nextCursor = data.nextCursor || null;
+    for (var i = 0; i < data.comments.length; i++) {
+      state.knownSites.add(data.comments[i].site);
+    }
+    render();
+  }, function (error) {
+    if (gen !== viewGen) return;
+    if (state.token) showBanner(error.message);
+    render();
+  }).finally(function () {
+    if (gen === viewGen) setLoading(false);
+  });
+}
+
+function loadFullThread(site, thread) {
+  var key = threadKey(site, thread);
+  var gen = viewGen;
+  setLoading(true);
+  hideBanner();
+  var params = new URLSearchParams();
+  params.set('site', site);
+  params.set('thread', thread);
+  params.set('status', 'all');
+  params.set('order', 'asc');
+  params.set('limit', '100');
+  var all = [];
+  var truncated = false;
+  function nextPage() {
+    return api('/_ec/api/comments?' + params.toString()).then(function (data) {
+      if (gen !== viewGen) return;
+      all = all.concat(data.comments);
+      if (!data.nextCursor) return;
+      if (all.length >= 100 * MAX_THREAD_PAGES) {
+        truncated = true;
+        return;
+      }
+      params.set('cursor', data.nextCursor);
+      return nextPage();
+    });
+  }
+  return nextPage().then(function () {
+    if (gen !== viewGen) return;
+    if (!truncated) state.fullThreads.add(key);
+    state.collapsedThreads.delete(key);
+    var byId = new Map();
+    for (var i = 0; i < all.length; i++) {
+      byId.set(all[i].id, all[i]);
+      state.knownSites.add(all[i].site);
+    }
+    // Preserve any existing rows in this thread that fell past the cap.
+    for (var j = 0; j < state.comments.length; j++) {
+      var existing = state.comments[j];
+      if (threadKey(existing.site, existing.thread) === key && !byId.has(existing.id)) {
+        byId.set(existing.id, existing);
+      }
+    }
+    state.comments = state.comments.filter(function (c) {
+      return threadKey(c.site, c.thread) !== key;
+    }).concat(Array.from(byId.values()));
+    toast(truncated
+      ? 'Loaded first ' + all.length + ' comments (thread truncated)'
+      : 'Loaded full thread (' + all.length + ' comments)');
+    render();
+  }, function (error) {
+    if (gen !== viewGen) return;
+    if (state.token) showBanner(error.message);
+  }).finally(function () {
+    if (gen === viewGen) setLoading(false);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+function matchesFilter(comment) {
+  if (state.status === 'all') return true;
+  if (state.status === 'active') {
+    return comment.status === 'pending' || comment.status === 'approved';
+  }
+  return comment.status === state.status;
+}
+
+// What the current tab shows: comments fetched for this status, plus every
+// status inside threads whose full context has been loaded.
+function visibleComments() {
+  return state.comments.filter(function (c) {
+    return state.fullThreads.has(threadKey(c.site, c.thread)) || matchesFilter(c);
+  });
+}
+
+function setStatus(comment, status) {
+  return api(itemPath(comment), {
+    method: 'PATCH',
+    body: JSON.stringify({ status: status })
+  }).then(function (resp) {
+    comment.status = resp.status || status;
+    comment.updatedAt = resp.updatedAt || Date.now();
+    state.confirming.delete(comment.id);
+    toast('Marked ' + comment.status);
+    render();
+  });
+}
+
+function removeComment(comment) {
+  return api(itemPath(comment), { method: 'DELETE' }).then(function () {
+    state.comments = state.comments.filter(function (c) { return c.id !== comment.id; });
+    state.editing.delete(comment.id);
+    state.replying.delete(comment.id);
+    state.confirming.delete(comment.id);
+    toast('Comment deleted');
+    render();
+  });
+}
+
+function saveEdit(comment, textarea) {
+  var body = textarea.value.trim();
+  if (!body) {
+    toast('Comment body is required');
+    return Promise.resolve();
+  }
+  return api(itemPath(comment), {
+    method: 'PATCH',
+    body: JSON.stringify({ body: body })
+  }).then(function (resp) {
+    comment.body = resp.body || body;
+    comment.updatedAt = resp.updatedAt || Date.now();
+    state.editing.delete(comment.id);
+    toast('Comment saved');
+    render();
+  });
+}
+
+function postReply(parent, authorInput, textarea) {
+  var body = textarea.value.trim();
+  if (!body) {
+    toast('Reply body is required');
+    return Promise.resolve();
+  }
+  var payload = { parentId: parent.id, body: body };
+  var name = authorInput.value.trim();
+  if (name) payload.author = name;
+  return api(collectionPath(parent), {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }).then(function (resp) {
+    state.comments.push({
+      id: resp.id,
+      site: parent.site,
+      thread: parent.thread,
+      parentId: resp.parentId != null ? resp.parentId : parent.id,
+      author: resp.author,
+      body: resp.body,
+      status: resp.status || 'approved',
+      isAdmin: resp.isAdmin === true,
+      createdAt: resp.createdAt,
+      updatedAt: resp.updatedAt
+    });
+    state.replying.delete(parent.id);
+    toast('Reply posted');
+    render();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+function render() {
+  renderTabs();
+  renderSiteSelect();
+  renderThreadPill();
+  renderComments();
+  document.getElementById('load-more').hidden = !state.nextCursor;
+}
+
+function renderTabs() {
+  var nav = document.getElementById('tabs');
+  nav.replaceChildren();
+  STATUS_TABS.forEach(function (tab) {
+    var active = state.status === tab.value;
+    var node = button(tab.label, 'tab' + (active ? ' active' : ''), function () {
+      if (state.status === tab.value) return;
+      state.status = tab.value;
+      state.autoStatus = false;
+      load();
+    });
+    node.setAttribute('role', 'tab');
+    node.setAttribute('aria-selected', active ? 'true' : 'false');
+    nav.append(node);
+  });
+}
+
+function renderSiteSelect() {
+  var select = document.getElementById('site-select');
+  var previous = state.site;
+  select.replaceChildren();
+  var allOption = el('option', null, 'All sites');
+  allOption.value = '';
+  select.append(allOption);
+  var sites = Array.from(state.knownSites).sort();
+  if (previous && state.knownSites.has(previous) === false) sites.unshift(previous);
+  sites.forEach(function (site) {
+    var option = el('option', null, site);
+    option.value = site;
+    select.append(option);
+  });
+  select.value = previous;
+}
+
+function renderThreadPill() {
+  var wrap = document.getElementById('thread-pill');
+  wrap.replaceChildren();
+  if (!state.thread) {
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  wrap.append(el('span', 'mono', (state.site || 'any site') + state.thread));
+  wrap.append(button('Clear thread filter', null, function () {
+    state.thread = '';
+    state.site = '';
+    if (state.autoStatus) {
+      state.status = 'pending';
+      state.autoStatus = false;
+    }
+    load();
+  }));
+}
+
+function renderComments() {
+  var list = document.getElementById('list');
+  list.replaceChildren();
+  var visible = visibleComments();
+  if (visible.length === 0) {
+    list.append(el('p', 'empty', 'No comments match the current filters.'));
+    return;
+  }
+
+  // site -> thread -> [comments], preserving feed order.
+  var sites = new Map();
+  visible.forEach(function (c) {
+    var threads = sites.get(c.site);
+    if (!threads) { threads = new Map(); sites.set(c.site, threads); }
+    var arr = threads.get(c.thread);
+    if (!arr) { arr = []; threads.set(c.thread, arr); }
+    arr.push(c);
+  });
+
+  sites.forEach(function (threads, site) {
+    renderSiteGroup(list, site, threads);
+  });
+}
+
+function caret(collapsed, onToggle) {
+  return button(collapsed ? '\u25B8' : '\u25BE', 'caret', onToggle,
+                collapsed ? 'Expand' : 'Collapse');
+}
+
+function renderSiteGroup(list, site, threads) {
+  var collapsed = state.collapsedSites.has(site);
+  var total = 0;
+  var pending = 0;
+  threads.forEach(function (comments) {
+    total += comments.length;
+    comments.forEach(function (c) { if (c.status === 'pending') pending++; });
+  });
+
+  var group = el('section', 'group site-group');
+  var header = el('div', 'group-header');
+  header.append(caret(collapsed, function () {
+    toggleCollapse(state.collapsedSites, site);
+  }));
+  header.append(el('span', 'mono group-title', site));
+  header.append(el('span', 'group-meta',
+    total + (total === 1 ? ' comment' : ' comments') +
+    (pending ? ' \u00B7 ' + pending + ' pending' : '')));
+  group.append(header);
+
+  if (!collapsed) {
+    var body = el('div', 'group-body');
+    threads.forEach(function (comments, thread) {
+      renderThreadGroup(body, site, thread, comments);
+    });
+    group.append(body);
+  }
+  list.append(group);
+}
+
+function renderThreadGroup(body, site, thread, comments) {
+  var key = threadKey(site, thread);
+  var collapsed = state.collapsedThreads.has(key);
+  var tree = buildTree(comments);
+  var pending = 0;
+  comments.forEach(function (c) { if (c.status === 'pending') pending++; });
+
+  var group = el('section', 'group thread-group');
+  var header = el('div', 'group-header');
+  header.append(caret(collapsed, function () {
+    toggleCollapse(state.collapsedThreads, key);
+  }));
+  header.append(el('span', 'mono group-title', site + thread));
+  header.append(el('span', 'group-meta',
+    comments.length + (comments.length === 1 ? ' comment' : ' comments') +
+    (pending ? ' \u00B7 ' + pending + ' pending' : '')));
+  group.append(header);
+
+  if (!collapsed) {
+    var inner = el('div', 'group-body');
+    if (tree.orphans > 0 && !state.fullThreads.has(key)) {
+      var note = el('div', 'context-note');
+      note.append(el('span', null, tree.orphans +
+        (tree.orphans === 1 ? ' reply references' : ' replies reference') +
+        ' comments outside this view.'));
+      note.append(button('Load full thread context', 'primary', function () {
+        return loadFullThread(site, thread);
+      }));
+      inner.append(note);
+    }
+    tree.topLevel.forEach(function (c) {
+      inner.append(renderComment(c, tree));
+    });
+    group.append(inner);
+  }
+  body.append(group);
+}
+
+function toggleCollapse(set, key) {
+  if (set.has(key)) set.delete(key); else set.add(key);
+  render();
+}
+
+function buildTree(comments) {
+  var byId = new Map();
+  comments.forEach(function (c) { byId.set(c.id, c); });
+  var childrenOf = new Map();
+  var topLevel = [];
+  var orphans = 0;
+  comments.forEach(function (c) {
+    if (!c.parentId) { topLevel.push(c); return; }
+    if (byId.has(c.parentId)) {
+      var kids = childrenOf.get(c.parentId);
+      if (!kids) { kids = []; childrenOf.set(c.parentId, kids); }
+      kids.push(c);
+    } else {
+      // Parent not in this view (e.g. a pending reply to an approved
+      // comment); render at top level with a note.
+      orphans++;
+      topLevel.push(c);
+    }
+  });
+  childrenOf.forEach(function (kids) {
+    kids.sort(function (a, b) { return a.createdAt - b.createdAt; });
+  });
+  return { byId: byId, childrenOf: childrenOf, topLevel: topLevel, orphans: orphans };
+}
+
+function relativeTime(ms) {
+  var diff = Date.now() - ms;
+  var minute = 60000, hour = 3600000, day = 86400000;
+  if (diff < minute) return 'just now';
+  if (diff < hour) return Math.floor(diff / minute) + 'm ago';
+  if (diff < day) return Math.floor(diff / hour) + 'h ago';
+  if (diff < 30 * day) return Math.floor(diff / day) + 'd ago';
+  return Math.floor(diff / (30 * day)) + 'mo ago';
+}
+
+function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+function formatExact(ms) {
+  var d = new Date(ms);
+  return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) +
+    ' ' + pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ' UTC';
+}
+
+function renderComment(comment, tree) {
+  var node = el('article', 'comment');
+
+  var header = el('div', 'c-header');
+  header.append(el('span', 'c-author', comment.author));
+  if (comment.isAdmin) header.append(el('span', 'badge', 'Author'));
+  header.append(el('span', 'pill pill-' + comment.status, comment.status));
+  var time = el('span', 'c-time',
+    relativeTime(comment.createdAt) + ' \u00B7 ' + formatExact(comment.createdAt));
+  time.title = new Date(comment.createdAt).toISOString();
+  header.append(time);
+  if (comment.updatedAt > comment.createdAt) {
+    header.append(el('span', 'c-edited', '(edited)'));
+  }
+  node.append(header);
+
+  if (comment.parentId && !tree.byId.has(comment.parentId)) {
+    node.append(el('div', 'c-orphan', 'Reply to a comment not shown in this view.'));
+  }
+
+  node.append(el('div', 'c-body', comment.body));
+  node.append(renderActions(comment));
+
+  if (state.editing.has(comment.id)) node.append(renderEditForm(comment));
+  if (state.replying.has(comment.id)) node.append(renderReplyForm(comment));
+
+  var kids = tree.childrenOf.get(comment.id);
+  if (kids) {
+    kids.forEach(function (kid) {
+      node.append(renderComment(kid, tree));
+    });
+  }
+  return node;
+}
+
+function renderActions(comment) {
+  var row = el('div', 'c-actions');
+  if (comment.status === 'pending' || comment.status === 'hidden') {
+    row.append(button('Approve', 'primary', function () {
+      return setStatus(comment, 'approved');
+    }));
+  }
+  if (comment.status === 'pending' || comment.status === 'approved') {
+    row.append(button('Hide', null, function () {
+      return setStatus(comment, 'hidden');
+    }));
+  }
+  row.append(button('Edit', null, function () {
+    toggleCollapse(state.editing, comment.id);
+    state.replying.delete(comment.id);
+  }));
+  if (comment.status !== 'deleted') {
+    row.append(button('Reply as author', null, function () {
+      toggleCollapse(state.replying, comment.id);
+      state.editing.delete(comment.id);
+    }));
+    if (state.confirming.has(comment.id)) {
+      row.append(el('span', 'confirm-note', 'Confirm delete?'));
+      row.append(button('Yes, delete', 'danger', function () {
+        return removeComment(comment);
+      }));
+      row.append(button('Cancel', null, function () {
+        state.confirming.delete(comment.id);
+        render();
+      }));
+    } else {
+      row.append(button('Delete', 'danger', function () {
+        state.confirming.add(comment.id);
+        render();
+      }));
+    }
+  }
+  return row;
+}
+
+function renderEditForm(comment) {
+  var wrap = el('div', 'c-form');
+  var textarea = el('textarea', 'form-body');
+  textarea.value = comment.body;
+  textarea.rows = Math.min(12, Math.max(3, comment.body.split('\n').length + 1));
+  textarea.setAttribute('aria-label', 'Edit comment body');
+  var row = el('div', 'form-row');
+  row.append(button('Save', 'primary', function () {
+    return saveEdit(comment, textarea);
+  }));
+  row.append(button('Cancel', null, function () {
+    state.editing.delete(comment.id);
+    render();
+  }));
+  wrap.append(textarea);
+  wrap.append(row);
+  return wrap;
+}
+
+function renderReplyForm(parent) {
+  var wrap = el('div', 'c-form reply-form');
+  var authorInput = el('input', 'form-author');
+  authorInput.type = 'text';
+  authorInput.placeholder = 'Display name (optional; defaults to the admin name)';
+  authorInput.setAttribute('aria-label', 'Reply author name');
+  var textarea = el('textarea', 'form-body');
+  textarea.rows = 3;
+  textarea.placeholder = 'Write a reply\u2026';
+  textarea.setAttribute('aria-label', 'Reply body');
+  var row = el('div', 'form-row');
+  row.append(button('Post reply', 'primary', function () {
+    return postReply(parent, authorInput, textarea);
+  }));
+  row.append(button('Cancel', null, function () {
+    state.replying.delete(parent.id);
+    render();
+  }));
+  wrap.append(authorInput);
+  wrap.append(textarea);
+  wrap.append(row);
+  return wrap;
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+
+function init() {
+  readHash();
+
+  document.getElementById('auth-submit').addEventListener('click', submitToken);
+  document.getElementById('token-input').addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') submitToken();
+  });
+  document.getElementById('signout').addEventListener('click', function () {
+    showAuth('Signed out. Enter the admin token to continue.');
+  });
+  document.getElementById('refresh').addEventListener('click', function () {
+    load();
+  });
+  document.getElementById('load-more').addEventListener('click', function () {
+    load({ append: true });
+  });
+  document.getElementById('site-select').addEventListener('change', function () {
+    state.site = document.getElementById('site-select').value;
+    if (state.site && state.thread) state.thread = '';
+    load();
+  });
+  window.addEventListener('hashchange', function () {
+    readHash();
+    if (state.token) load({ deepLinkFallback: true });
+  });
+
+  var token = storageGet(TOKEN_KEY);
+  if (token) {
+    state.token = token;
+    document.getElementById('auth').hidden = true;
+    document.getElementById('app').hidden = false;
+    load({ deepLinkFallback: true });
+  } else {
+    showAuth(null);
+  }
+}
+
+init();
+</script>
+</body>
+</html>

@@ -53,3 +53,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
           ALLOWED_SITES: ${{ vars.ALLOWED_SITES }}
+          MODERATE_SITES: ${{ vars.MODERATE_SITES }}
+          ADMIN_DISPLAY_NAME: ${{ vars.ADMIN_DISPLAY_NAME }}
+          NOTIFY_EMAIL_FROM: ${{ vars.NOTIFY_EMAIL_FROM }}
+          NOTIFY_EMAIL_TO: ${{ vars.NOTIFY_EMAIL_TO }}
+          NOTIFY_WEBHOOK_URL: ${{ vars.NOTIFY_WEBHOOK_URL }}

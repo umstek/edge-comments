@@ -21,7 +21,19 @@ const env = {
   },
 };
 
-for (const key of ["ALLOWED_ORIGINS", "ALLOWED_SITES", "TURNSTILE_SECRET", "ADMIN_TOKEN"]) {
+for (const key of [
+  "ALLOWED_ORIGINS",
+  "ALLOWED_SITES",
+  "TURNSTILE_SECRET",
+  "ADMIN_TOKEN",
+  "MODERATE_SITES",
+  "ADMIN_DISPLAY_NAME",
+  "IP_HASH_SALT",
+  "NOTIFY_EMAIL_FROM",
+  "NOTIFY_EMAIL_TO",
+  "NOTIFY_WEBHOOK_URL",
+  "NOTIFY_WEBHOOK_SECRET",
+]) {
   const val = process.env[key];
   if (val !== undefined && val !== "") {
     env[key] = { type: "text", value: val };
@@ -54,10 +66,23 @@ const mf = new Miniflare({
 const db = await mf.getD1Database("DB");
 const migrationsDir = path.join(root, "migrations");
 if (existsSync(migrationsDir)) {
+  // Track applied migrations so restarts don't re-run (or re-log) old files.
+  await db
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS d1_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    )
+    .run();
   const files = readdirSync(migrationsDir)
     .filter((f) => f.endsWith(".sql"))
     .sort();
   for (const file of files) {
+    const applied = await db
+      .prepare("SELECT name FROM d1_migrations WHERE name = ?1")
+      .bind(file)
+      .first();
+    if (applied) {
+      continue;
+    }
     const raw = readFileSync(path.join(migrationsDir, file), "utf8");
     const statements = raw
       .split(/\r?\n/)
@@ -69,6 +94,11 @@ if (existsSync(migrationsDir)) {
     if (statements.length > 0) {
       await db.batch(statements.map((stmt) => db.prepare(stmt)));
     }
+    await db
+      .prepare("INSERT INTO d1_migrations (name, applied_at) VALUES (?1, ?2)")
+      .bind(file, Date.now())
+      .run();
+    console.log(`applied migration ${file}`);
   }
 }
 
