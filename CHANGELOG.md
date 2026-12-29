@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.2 — 2026-12-29
+
+### Changed
+
+- Every dependency is on its latest version, including `worker` and
+  `worker-build` 0.10, `hmac` 0.13 and `sha2` 0.11.
+
+### Fixed
+
+- `npm run dev` works again: `miniflare` is installed, and the script loads
+  every file that `worker-build` produces.
+
+### Security
+
+- Closed the open alerts for `tokio` and `bumpalo`.
+
 ## 0.4.1 — 2026-12-29
 
 ### Changed
