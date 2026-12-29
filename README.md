@@ -1,6 +1,6 @@
 # edge-comments
 
-[![CI](https://github.com/umstek/edge-comments/actions/workflows/ci.yml/badge.svg)](https://github.com/umstek/edge-comments/actions/workflows/ci.yml)
+[![Staging](https://github.com/umstek/edge-comments/actions/workflows/deploy-staging.yml/badge.svg)](https://github.com/umstek/edge-comments/actions/workflows/deploy-staging.yml)
 
 Convention-based comments and reactions engine for the edge, built on Cloudflare
 Workers + **D1** in Rust ([`workers-rs`](https://github.com/cloudflare/workers-rs))
@@ -41,7 +41,7 @@ npm run deploy           # production stage
 
 **Or via GitHub Actions** (already wired in `.github/workflows/deploy-staging.yml` and `deploy.yml`):
 - Add repository secrets `CLOUDFLARE_API_TOKEN` and `CF_ACCOUNT_ID`.
-- Push to `main` → deploys **staging**; publish a GitHub Release (or run `workflow_dispatch`) → deploys **production**.
+- Push to `main` → runs the checks, then deploys **staging**; publish a GitHub Release (or run `workflow_dispatch`) → deploys **production**.
 
 ### 3. Set Worker secrets (once per environment; preserved across deploys)
 ```bash
@@ -191,7 +191,7 @@ curl -X POST http://127.0.0.1:8787/blog/hello/comments \
 curl http://127.0.0.1:8787/blog/hello/comments
 ```
 
-Checks (run in CI on every PR):
+Checks (run these before merging; pull requests don't run them, `main` does before staging):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings

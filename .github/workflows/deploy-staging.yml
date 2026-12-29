@@ -1,9 +1,12 @@
+# The only place checks run: once per push to main, right before staging.
 name: Deploy Staging
 
 on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
   workflow_dispatch:
 
 concurrency:
@@ -14,10 +17,14 @@ permissions:
   contents: read
   deployments: write
 
+env:
+  CARGO_TERM_COLOR: always
+  CF_SEND_TELEMETRY: "false"
+
 jobs:
   deploy-staging:
     runs-on: ubuntu-latest
-    name: Deploy Staging
+    name: Check and deploy staging
     environment:
       name: staging
       url: https://comments.staging.umstek.com
@@ -34,6 +41,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Cache worker-build
         uses: actions/cache@v6
@@ -45,6 +53,18 @@ jobs:
           if ! worker-build --version 2>/dev/null | grep -q '0\.9\.0'; then
             cargo install -q worker-build --version 0.9.0 --locked --force
           fi
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test
+      - name: Migration SQL
+        run: |
+          for f in migrations/*.sql; do
+            sqlite3 /tmp/edge-comments.db < "$f"
+            sqlite3 /tmp/edge-comments.db < "$f"
+          done
       - name: Build Rust Worker (WASM)
         run: worker-build --release
       - name: Deploy with Alchemy (staging)

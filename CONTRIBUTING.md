@@ -6,7 +6,7 @@ Thanks for your interest in contributing!
 
 1. Install a stable [Rust toolchain](https://rustup.rs) — this repo pins it
    (including the `wasm32-unknown-unknown` target) in `rust-toolchain.toml`,
-   plus `worker-build` 0.8.7 (`cargo install worker-build --version 0.8.7 --locked`).
+   plus `worker-build` 0.9.0 (`cargo install worker-build --version 0.9.0 --locked`).
 2. Install [Node.js](https://nodejs.org) 24+ and run `npm install` (includes the
    Cloudflare `cf` CLI and Miniflare).
 3. Run `cargo check` to fetch dependencies and verify the build.
@@ -19,13 +19,14 @@ npm run dev
 
 ## Before submitting a PR
 
-All of these must pass — CI runs the same commands:
+Run all of these locally; they must pass. Pull requests don't run them, and
+`main` runs them again before deploying to staging:
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-npm run deploy:dry-run
+worker-build --release
 for f in migrations/*.sql; do
   sqlite3 /tmp/edge-comments.db < "$f"
   sqlite3 /tmp/edge-comments.db < "$f"
