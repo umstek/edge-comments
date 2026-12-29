@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1 — 2026-12-29
+
+### Changed
+
+- Checks run once, on `main`, in the same job that deploys staging. Pull
+  requests no longer run them.
+
+### Removed
+
+- Renovate. Dependency updates now come only from Dependabot security fixes.
+
 ## 0.4.0 — 2026-12-06
 
 ### Added
