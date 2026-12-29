@@ -40,6 +40,21 @@ for (const key of [
   }
 }
 
+// worker-build splits its output over several files; index.js imports the rest.
+const modules = Object.fromEntries(
+  readdirSync(buildDir, { recursive: true })
+    .filter((file) => /\.(js|wasm)$/.test(file) && !file.startsWith("."))
+    .map((file) => {
+      const contents = readFileSync(path.join(buildDir, file));
+      return [
+        file.replaceAll(path.sep, "/"),
+        file.endsWith(".wasm")
+          ? { type: "wasm", contents }
+          : { type: "esm", contents: contents.toString("utf8") },
+      ];
+    }),
+);
+
 const mf = new Miniflare({
   host: "127.0.0.1",
   port: Number(process.env.PORT ?? 8787),
@@ -52,10 +67,7 @@ const mf = new Miniflare({
         manifest: {
           mainModule: "index.js",
           modulesRoot: buildDir,
-          modules: {
-            "index.js": { type: "esm", contents: readFileSync(mainJs, "utf8") },
-            "index_bg.wasm": { type: "wasm", contents: readFileSync(mainWasm) },
-          },
+          modules,
         },
         env,
       },

@@ -6,7 +6,7 @@ Thanks for your interest in contributing!
 
 1. Install a stable [Rust toolchain](https://rustup.rs) — this repo pins it
    (including the `wasm32-unknown-unknown` target) in `rust-toolchain.toml`,
-   plus `worker-build` 0.9.0 (`cargo install worker-build --version 0.9.0 --locked`).
+   plus `worker-build` 0.10.0 (`cargo install worker-build --version 0.10.0 --locked`).
 2. Install [Node.js](https://nodejs.org) 24+ and run `npm install` (includes the
    Cloudflare `cf` CLI and Miniflare).
 3. Run `cargo check` to fetch dependencies and verify the build.

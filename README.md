@@ -22,7 +22,7 @@ the URL path names the site and thread, with no user logins required.
 
 ### Prerequisites
 - A Cloudflare account (Workers Free plan + D1 + Turnstile + Email Routing)
-- Rust stable (`wasm32-unknown-unknown` target) + `worker-build` 0.9.0, Node.js 26+, and the [`cf` CLI](https://developers.cloudflare.com/)
+- Rust stable (`wasm32-unknown-unknown` target) + `worker-build` 0.10.0, Node.js 26+, and the [`cf` CLI](https://developers.cloudflare.com/)
 
 ### 1. Fork and update `alchemy.run.ts`
 Edit the account ID and custom domains in [`alchemy.run.ts`](./alchemy.run.ts):

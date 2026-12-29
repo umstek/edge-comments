@@ -2,7 +2,7 @@
 //! plus an optional signed webhook. Everything here runs inside
 //! `ctx.wait_until`, so failures are logged and never affect the 201 response.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use worker::{Context, EmailMessage, Env, Fetch, Method, Request, RequestInit};
 
